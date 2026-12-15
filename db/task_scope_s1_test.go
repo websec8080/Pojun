@@ -91,6 +91,64 @@ func TestAutoScopeIsCoverageNotAuthorization(t *testing.T) {
 	}
 }
 
+// coverage→显式申请升级时，source 必须同步从 auto 改为申请来源：intent 门
+// 只放行 source <> 'auto' 的 approved 行，若只改 state 不改 source，批准后
+// 这条范围仍会被当作自动发现，永远进不了授权白名单。
+func TestCoverageUpgradeAlsoUpgradesSource(t *testing.T) {
+	d := openTestDB(t)
+	task, err := d.CreateTask("scope-s1-source-upgrade", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	as := d.Assets()
+
+	// 基线（manual/approved），让自动发现同根域子域被写成 coverage。
+	if _, err := as.RegisterTaskAssetScopes(task.ID, []ScopeInput{{Kind: "domain", Value: "up.example"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// agent 显式申请：coverage→pending，source 必须从 auto 升为 agent。
+	if err := as.AddAutoScope(task.ID, "subdomain", "api.up.example", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	up, err := as.AddAgentScope(task.ID, "subdomain", "api.up.example", "please approve", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.State != StateScopePending || up.Source != "agent" {
+		t.Fatalf("coverage→pending must upgrade source to agent, got state=%q source=%q", up.State, up.Source)
+	}
+
+	// 手动（运营者）显式添加：coverage→approved，source 必须升为 manual。
+	if err := as.AddAutoScope(task.ID, "subdomain", "www.up.example", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	m, err := as.AddAgentScope(task.ID, "subdomain", "www.up.example", "operator add", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != StateScopeApproved || m.Source != "manual" {
+		t.Fatalf("coverage→approved must upgrade source to manual, got state=%q source=%q", m.State, m.Source)
+	}
+
+	// 落库也必须同步改掉（不能只改内存对象）。
+	rows, err := as.ListTaskScope(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]TaskScope{}
+	for _, r := range rows {
+		got[r.Domain] = r
+	}
+	if r, ok := got["api.up.example"]; !ok || r.Source != "agent" || r.State != StateScopePending {
+		t.Fatalf("persisted api.up.example must be agent/pending, got %+v", r)
+	}
+	if r, ok := got["www.up.example"]; !ok || r.Source != "manual" || r.State != StateScopeApproved {
+		t.Fatalf("persisted www.up.example must be manual/approved, got %+v", r)
+	}
+}
+
 // openTestDB 是内部版测试的别名：公开版统一走 testSetup。
 func openTestDB(t *testing.T) *DB {
 	d, _, _ := testSetup(t)

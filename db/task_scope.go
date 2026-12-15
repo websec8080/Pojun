@@ -563,16 +563,20 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 				nextState = StateScopeApproved
 			}
 			note := "\n[申请] " + strings.TrimSpace(reason)
-			q := `UPDATE task_scope SET state=$3, reason=COALESCE(reason,'')||$2||$4
+			// 升级 state 的同时把 source 从 auto 改为本次申请来源：intent 门
+			// 只放行 source <> 'auto' 的 approved 行，若只改 state 不改 source，
+			// 这条授权会被永远视为「自动发现」，点了批准也不进授权白名单。
+			q := `UPDATE task_scope SET state=$3, source=$5, reason=COALESCE(reason,'')||$2||$4
 WHERE id=$1 AND state='coverage'`
 			var uerr error
 			if s.tx != nil {
-				_, uerr = s.tx.Exec(q, id, note, nextState, extra)
+				_, uerr = s.tx.Exec(q, id, note, nextState, extra, source)
 			} else {
-				_, uerr = s.db.Exec(q, id, note, nextState, extra)
+				_, uerr = s.db.Exec(q, id, note, nextState, extra, source)
 			}
 			if uerr == nil {
 				ts.State = nextState
+				ts.Source = source
 				ts.Reason = strings.TrimSpace(ts.Reason + note + extra)
 			}
 		}
