@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { ClockIcon, Loader2Icon, MoonIcon, RotateCcwIcon, SunIcon } from "lucide-react";
+import { ClockIcon, Loader2Icon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,42 +15,51 @@ import { api } from "@/lib/api";
 import type { Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+type WindowRow = { start: string; end: string };
+
+function splitWindow(w: string): WindowRow {
+  const idx = w.indexOf("-");
+  if (idx < 0) return { start: w, end: "" };
+  return { start: w.slice(0, idx), end: w.slice(idx + 1) };
+}
+
 /** 峰谷价调度与重启自动恢复设置卡片。 */
 export function PeakValleyCard({ className }: { className?: string }) {
   const [enabled, setEnabled] = React.useState(false);
-  const [peakStart, setPeakStart] = React.useState("22:00");
-  const [peakEnd, setPeakEnd] = React.useState("06:00");
+  const [windows, setWindows] = React.useState<WindowRow[]>([]);
   const [peakTimezone, setPeakTimezone] = React.useState("");
   const [autoResume, setAutoResume] = React.useState(true);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
+
+  function applySettings(s: Settings) {
+    setEnabled(!!s.peak_valley_enabled);
+    setPeakTimezone(s.peak_timezone ?? "");
+    setAutoResume(s.auto_resume_on_restart !== false);
+    const ws =
+      Array.isArray(s.peak_windows) && s.peak_windows.length > 0
+        ? s.peak_windows.map(splitWindow)
+        : [{ start: s.peak_start ?? "22:00", end: s.peak_end ?? "06:00" }];
+    setWindows(ws);
+  }
 
   React.useEffect(() => {
     let alive = true;
     api
       .settings()
       .then((s) => {
-        if (!alive) return;
-        setEnabled(!!s.peak_valley_enabled);
-        setPeakStart(s.peak_start ?? "22:00");
-        setPeakEnd(s.peak_end ?? "06:00");
-        setPeakTimezone(s.peak_timezone ?? "");
-        setAutoResume(s.auto_resume_on_restart !== false);
+        if (alive) applySettings(s);
       })
       .catch(() => {})
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, []);
 
-  async function save(patch: Partial<typeof api.setSettings extends (p: infer P) => any ? P : never>) {
+  async function save(patch: Partial<Settings>) {
     setSaving(true);
     try {
       const s = await api.setSettings(patch);
-      setEnabled(!!s.peak_valley_enabled);
-      setPeakStart(s.peak_start ?? "22:00");
-      setPeakEnd(s.peak_end ?? "06:00");
-      setPeakTimezone(s.peak_timezone ?? "");
-      setAutoResume(s.auto_resume_on_restart !== false);
+      applySettings(s);
     } catch (e) {
       toast.error(`保存失败：${(e as Error).message}`);
     } finally {
@@ -58,9 +67,26 @@ export function PeakValleyCard({ className }: { className?: string }) {
     }
   }
 
+  function saveWindows() {
+    const out: string[] = [];
+    for (const row of windows) {
+      const s = row.start.trim();
+      const e = row.end.trim();
+      if (s === "" && e === "") continue;
+      if (s === "" || e === "") {
+        toast.error("每个窗口的开始与结束时间必须同时填写");
+        return;
+      }
+      out.push(`${s}-${e}`);
+    }
+    void save({ peak_windows: out, peak_timezone: peakTimezone });
+  }
+
   const summary = !enabled
     ? "未启用"
-    : `高峰 ${peakStart}–${peakEnd}${peakTimezone ? ` (${peakTimezone})` : ""}`;
+    : windows.length > 0
+      ? windows.map((w) => `${w.start}–${w.end}`).join("、")
+      : "无高峰窗口";
 
   return (
     <Card className={className}>
@@ -75,7 +101,7 @@ export function PeakValleyCard({ className }: { className?: string }) {
         </CardTitle>
         <CardDescription className="text-xs">
           高峰期自动暂停所有运行中任务（不改用户暂停），低谷期自动恢复。
-          重启后自动恢复之前运行中的任务。
+          支持多个高峰窗口；未设置任何窗口时回退到旧字段 22:00–06:00。
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
@@ -95,32 +121,46 @@ export function PeakValleyCard({ className }: { className?: string }) {
           />
         </div>
 
-        {/* 时间与时区 */}
+        {/* 高峰窗口列表 */}
         <div className={cn("grid gap-3 transition-opacity", !enabled && "pointer-events-none opacity-40")}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label htmlFor="pv-start" className="flex items-center gap-1.5 text-xs">
-                <SunIcon className="size-3 text-amber-500" /> 高峰开始
-              </Label>
-              <Input
-                id="pv-start" type="time" value={peakStart}
-                onChange={(e) => setPeakStart(e.target.value)}
-                disabled={loading || !enabled}
-                className="w-full font-mono text-sm"
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="pv-end" className="flex items-center gap-1.5 text-xs">
-                <MoonIcon className="size-3 text-sky-500" /> 高峰结束
-              </Label>
-              <Input
-                id="pv-end" type="time" value={peakEnd}
-                onChange={(e) => setPeakEnd(e.target.value)}
-                disabled={loading || !enabled}
-                className="w-full font-mono text-sm"
-              />
-            </div>
+          <div className="grid gap-2">
+            <Label className="text-xs">高峰时段窗口（开始 – 结束）</Label>
+            {windows.map((row, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Input
+                  type="time" value={row.start}
+                  onChange={(e) => setWindows((prev) => prev.map((w, j) => (j === i ? { ...w, start: e.target.value } : w)))}
+                  disabled={loading || !enabled}
+                  className="w-full font-mono text-sm"
+                  aria-label={`窗口 ${i + 1} 开始时间`}
+                />
+                <span className="text-muted-foreground text-sm">–</span>
+                <Input
+                  type="time" value={row.end}
+                  onChange={(e) => setWindows((prev) => prev.map((w, j) => (j === i ? { ...w, end: e.target.value } : w)))}
+                  disabled={loading || !enabled}
+                  className="w-full font-mono text-sm"
+                  aria-label={`窗口 ${i + 1} 结束时间`}
+                />
+                <Button
+                  size="icon" variant="ghost" className="size-8 shrink-0"
+                  disabled={loading || saving || !enabled}
+                  onClick={() => setWindows((prev) => prev.filter((_, j) => j !== i))}
+                  aria-label={`删除窗口 ${i + 1}`}
+                >
+                  <Trash2Icon className="size-4" />
+                </Button>
+              </div>
+            ))}
+            <Button
+              size="sm" variant="outline" className="w-fit"
+              disabled={loading || saving || !enabled}
+              onClick={() => setWindows((prev) => [...prev, { start: "", end: "" }])}
+            >
+              <PlusIcon className="size-4" /> 添加窗口
+            </Button>
           </div>
+
           <div className="grid gap-1.5">
             <Label htmlFor="pv-tz" className="text-xs">时区（IANA 名称，留空 = 系统时区）</Label>
             <Input
@@ -134,9 +174,9 @@ export function PeakValleyCard({ className }: { className?: string }) {
           <Button
             size="sm" variant="outline" className="w-fit"
             disabled={loading || saving || !enabled}
-            onClick={() => void save({ peak_start: peakStart, peak_end: peakEnd, peak_timezone: peakTimezone })}
+            onClick={() => saveWindows()}
           >
-            {saving ? <Loader2Icon className="animate-spin" /> : null} 保存时间设置
+            {saving ? <Loader2Icon className="animate-spin" /> : null} 保存高峰窗口
           </Button>
         </div>
 

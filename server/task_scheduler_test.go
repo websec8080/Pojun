@@ -48,6 +48,77 @@ func TestIsPeakNow(t *testing.T) {
 	}
 }
 
+func TestParseWindow(t *testing.T) {
+	cases := map[string][2]int{
+		"09:00-12:00": {9 * 60, 12 * 60},
+		"22:00-06:00": {22 * 60, 6 * 60},
+		"00:00-23:59": {0, 23*60 + 59},
+	}
+	for in, want := range cases {
+		s, e, err := parseWindow(in)
+		if err != nil || s != want[0] || e != want[1] {
+			t.Fatalf("parseWindow(%q) = %d,%d,%v; want %d,%d", in, s, e, err, want[0], want[1])
+		}
+	}
+	for _, in := range []string{"", "09:00", "09:00-", "-12:00", "09:00-25:00", "09:00-12"} {
+		if _, _, err := parseWindow(in); err == nil {
+			t.Fatalf("parseWindow(%q) should fail", in)
+		}
+	}
+}
+
+func TestWindowContains(t *testing.T) {
+	if !windowContains(10*60, 9*60, 12*60) {
+		t.Fatal("10:00 should be inside 09:00-12:00")
+	}
+	if windowContains(13*60, 9*60, 12*60) {
+		t.Fatal("13:00 should be outside 09:00-12:00")
+	}
+	// Cross-midnight
+	if !windowContains(23*60, 22*60, 6*60) {
+		t.Fatal("23:00 should be inside 22:00-06:00")
+	}
+	if !windowContains(3*60, 22*60, 6*60) {
+		t.Fatal("03:00 should be inside 22:00-06:00")
+	}
+	if windowContains(12*60, 22*60, 6*60) {
+		t.Fatal("12:00 should be outside 22:00-06:00")
+	}
+	// Degenerate
+	if windowContains(12*60, 12*60, 12*60) {
+		t.Fatal("start==end should never contain")
+	}
+}
+
+func TestIsPeakAtMinutesMultiWindow(t *testing.T) {
+	cfg := peakValleySettings{Enabled: true, Windows: []string{"09:00-12:00", "14:00-18:00"}}
+	inside := []int{9 * 60, 10 * 60, 11*60 + 59, 14 * 60, 17*60 + 59}
+	for _, m := range inside {
+		if !isPeakAtMinutes(cfg, m) {
+			t.Fatalf("minute %d should be peak", m)
+		}
+	}
+	outside := []int{0, 8*60 + 59, 12 * 60, 13*60 + 59, 18 * 60, 23*60 + 59}
+	for _, m := range outside {
+		if isPeakAtMinutes(cfg, m) {
+			t.Fatalf("minute %d should not be peak", m)
+		}
+	}
+	// Empty Windows falls back to legacy Start/End.
+	legacy := peakValleySettings{Enabled: true, Start: "22:00", End: "06:00"}
+	if !isPeakAtMinutes(legacy, 23*60) {
+		t.Fatal("legacy fallback 23:00 should be peak")
+	}
+	if isPeakAtMinutes(legacy, 12*60) {
+		t.Fatal("legacy fallback 12:00 should not be peak")
+	}
+	// Malformed windows are skipped without panicking.
+	bad := peakValleySettings{Enabled: true, Windows: []string{"bogus", "09:00-12:00"}}
+	if !isPeakAtMinutes(bad, 10*60) {
+		t.Fatal("valid window should still match despite malformed sibling")
+	}
+}
+
 func isPeakNowWithTime(cfg peakValleySettings, hour, min int) bool {
 	if !cfg.Enabled {
 		return false

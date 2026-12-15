@@ -10,6 +10,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -19,6 +20,7 @@ import (
 const (
 	peakValleyTickInterval   = 5 * time.Minute
 	settingPeakValleyEnabled = "peak_valley_enabled"
+	settingPeakWindows       = "peak_windows"
 	settingPeakStart         = "peak_start"
 	settingPeakEnd           = "peak_end"
 	settingPeakTimezone      = "peak_timezone"
@@ -28,9 +30,10 @@ const (
 // peakValleySettings holds the current peak-valley configuration.
 type peakValleySettings struct {
 	Enabled  bool
-	Start    string // "HH:MM"
-	End      string // "HH:MM"
-	Timezone string // IANA name or "" = system local
+	Windows  []string // 多窗口 ["09:00-12:00","14:00-18:00"]，优先于 Start/End
+	Start    string   // "HH:MM"，旧字段，仅当 Windows 为空时兜底
+	End      string   // "HH:MM"，旧字段，仅当 Windows 为空时兜底
+	Timezone string   // IANA name or "" = system local
 }
 
 func (s *Server) loadPeakValleySettings() peakValleySettings {
@@ -44,6 +47,12 @@ func (s *Server) loadPeakValleySettings() peakValleySettings {
 		return out
 	}
 	out.Enabled = s.m.pg.GetBool(settingPeakValleyEnabled, false)
+	if v, ok, _ := s.m.pg.GetSetting(settingPeakWindows); ok && strings.TrimSpace(v) != "" {
+		var ws []string
+		if err := json.Unmarshal([]byte(v), &ws); err == nil {
+			out.Windows = ws
+		}
+	}
 	if v, ok, _ := s.m.pg.GetSetting(settingPeakStart); ok && v != "" {
 		out.Start = v
 	}
@@ -82,18 +91,41 @@ func parseHHMM(s string) (int, int, error) {
 	return h, m, nil
 }
 
+// windowContains reports whether curMin (minutes since midnight) falls inside
+// the window [startMin, endMin). Handles cross-midnight windows.
+func windowContains(curMin, startMin, endMin int) bool {
+	if startMin == endMin {
+		return false
+	}
+	if startMin < endMin {
+		return curMin >= startMin && curMin < endMin
+	}
+	return curMin >= startMin || curMin < endMin
+}
+
+// parseWindow parses "HH:MM-HH:MM" into start/end minutes since midnight.
+func parseWindow(w string) (int, int, error) {
+	w = strings.TrimSpace(w)
+	parts := strings.SplitN(w, "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("窗口格式应为 HH:MM-HH:MM，实际 %q", w)
+	}
+	sh, sm, err := parseHHMM(parts[0])
+	if err != nil {
+		return 0, 0, err
+	}
+	eh, em, err := parseHHMM(parts[1])
+	if err != nil {
+		return 0, 0, err
+	}
+	return sh*60 + sm, eh*60 + em, nil
+}
+
 // isPeakNow returns true when the current time in the configured timezone falls
-// within the peak window [start, end). Handles cross-midnight windows.
+// within any peak window. Multi-window (Windows) takes precedence; otherwise the
+// legacy single window (Start/End) is used. Handles cross-midnight windows.
 func isPeakNow(cfg peakValleySettings) bool {
 	if !cfg.Enabled {
-		return false
-	}
-	sh, sm, err := parseHHMM(cfg.Start)
-	if err != nil {
-		return false
-	}
-	eh, em, err := parseHHMM(cfg.End)
-	if err != nil {
 		return false
 	}
 	loc := time.Local
@@ -103,16 +135,37 @@ func isPeakNow(cfg peakValleySettings) bool {
 		}
 	}
 	now := time.Now().In(loc)
-	curMin := now.Hour()*60 + now.Minute()
-	startMin := sh*60 + sm
-	endMin := eh*60 + em
-	if startMin == endMin {
+	return isPeakAtMinutes(cfg, now.Hour()*60+now.Minute())
+}
+
+// isPeakAtMinutes reports whether the given minute-of-day is inside any peak
+// window. Pure (time-free) core so it can be unit-tested directly.
+func isPeakAtMinutes(cfg peakValleySettings, curMin int) bool {
+	if !cfg.Enabled {
 		return false
 	}
-	if startMin < endMin {
-		return curMin >= startMin && curMin < endMin
+	if len(cfg.Windows) > 0 {
+		for _, w := range cfg.Windows {
+			startMin, endMin, err := parseWindow(w)
+			if err != nil {
+				continue
+			}
+			if windowContains(curMin, startMin, endMin) {
+				return true
+			}
+		}
+		return false
 	}
-	return curMin >= startMin || curMin < endMin
+
+	sh, sm, err := parseHHMM(cfg.Start)
+	if err != nil {
+		return false
+	}
+	eh, em, err := parseHHMM(cfg.End)
+	if err != nil {
+		return false
+	}
+	return windowContains(curMin, sh*60+sm, eh*60+em)
 }
 
 // startPeakValleyScheduler runs a background goroutine that checks the peak
@@ -268,4 +321,19 @@ func (s *Server) peakSettingStr(key, def string) string {
 // user pause or peak-valley hold.
 func peakValleyHoldBlocks(paused, peakHold bool) bool {
 	return paused || peakHold
+}
+
+// peakWindowsSetting reads the multi-window setting as a string slice. Returns
+// nil when unset or malformed, so callers can fall back to legacy fields.
+func (s *Server) peakWindowsSetting() []string {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return nil
+	}
+	if v, ok, _ := s.m.pg.GetSetting(settingPeakWindows); ok && strings.TrimSpace(v) != "" {
+		var ws []string
+		if err := json.Unmarshal([]byte(v), &ws); err == nil {
+			return ws
+		}
+	}
+	return nil
 }

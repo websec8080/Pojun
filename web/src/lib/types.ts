@@ -1296,6 +1296,7 @@ export interface Settings {
   peak_valley_enabled?: boolean; // 峰谷价调度（默认关）；高峰期自动暂停任务
   peak_start?: string; // 高峰开始时间 HH:MM（默认 22:00）
   peak_end?: string; // 高峰结束时间 HH:MM（默认 06:00）
+  peak_windows?: string[]; // 多窗口高峰时段 ["09:00-12:00","14:00-18:00"]；优先于 start/end
   peak_timezone?: string; // IANA 时区（空=系统时区）
   auto_resume_on_restart?: boolean; // 重启后自动恢复运行中任务（默认 true）
   agent_traffic_binding: boolean; // Agent 自动绑定流量证据，默认关闭；不影响人工绑定

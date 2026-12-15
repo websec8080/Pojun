@@ -4228,6 +4228,7 @@ func (s *Server) settingsPayload() map[string]any {
 	return map[string]any{
 		"traffic_capture":               s.m.TrafficEnabled(),
 		"peak_valley_enabled":           s.m.pg.GetBool(settingPeakValleyEnabled, false),
+		"peak_windows":                  s.peakWindowsSetting(),
 		"peak_start":                    s.peakSettingStr(settingPeakStart, "22:00"),
 		"peak_end":                      s.peakSettingStr(settingPeakEnd, "06:00"),
 		"peak_timezone":                 s.peakSettingStr(settingPeakTimezone, ""),
@@ -4359,11 +4360,12 @@ func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrafficCapture       *bool   `json:"traffic_capture"`
-		PeakValleyEnabled    *bool   `json:"peak_valley_enabled"`
-		PeakStart            *string `json:"peak_start"`
-		PeakEnd              *string `json:"peak_end"`
-		PeakTimezone         *string `json:"peak_timezone"`
-		AutoResumeRestart    *bool   `json:"auto_resume_on_restart"`
+		PeakValleyEnabled    *bool     `json:"peak_valley_enabled"`
+		PeakStart            *string   `json:"peak_start"`
+		PeakEnd              *string   `json:"peak_end"`
+		PeakTimezone         *string   `json:"peak_timezone"`
+		PeakWindows          *[]string `json:"peak_windows"` // 多窗口 ["09:00-12:00","14:00-18:00"]，优先于 Start/End
+		AutoResumeRestart    *bool     `json:"auto_resume_on_restart"`
 		TrafficMode          *string `json:"traffic_mode"` // off/evidence/full
 		TrafficRetentionDays *int    `json:"traffic_retention_days"`
 		// 证据模式短窗口与容量上限；LLM 审计留存（0=关闭）。
@@ -4876,6 +4878,29 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = s.m.pg.SetSetting(settingPeakEnd, strings.TrimSpace(*req.PeakEnd))
+	}
+	if req.PeakWindows != nil {
+		cleaned := make([]string, 0, len(*req.PeakWindows))
+		for _, win := range *req.PeakWindows {
+			win = strings.TrimSpace(win)
+			if win == "" {
+				continue
+			}
+			if _, _, err := parseWindow(win); err != nil {
+				writeErr(w, 400, "peak_windows 格式错误："+err.Error())
+				return
+			}
+			cleaned = append(cleaned, win)
+		}
+		b, err := json.Marshal(cleaned)
+		if err != nil {
+			writeErr(w, 500, "peak_windows 序列化失败："+err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPeakWindows, string(b)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	if req.PeakTimezone != nil {
 		tz := strings.TrimSpace(*req.PeakTimezone)
