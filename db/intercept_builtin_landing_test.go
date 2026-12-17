@@ -55,7 +55,7 @@ func TestSeededBuiltinRulesLandInDatabase(t *testing.T) {
 		}
 	}
 
-	// 明令禁止 / 研判 / 人工确认三类在库里都要有实际条目（v0.3.87 起 ask 恢复）。
+	// 明令禁止 / 研判 / 记录后自动放行三类在库里都要有实际条目（v0.3.87 起 audit 恢复）。
 	counts := map[string]int{}
 	for _, r := range rules {
 		for _, def := range builtinInterceptRules {
@@ -65,13 +65,13 @@ func TestSeededBuiltinRulesLandInDatabase(t *testing.T) {
 			}
 		}
 	}
-	for _, class := range []string{classHardDeny, classJudge, classAsk} {
+	for _, class := range []string{classHardDeny, classJudge, classAudit} {
 		if counts[class] == 0 {
 			t.Errorf("库里没有分类 %q 的内置规则", class)
 		}
 	}
-	t.Logf("落库的内置规则分类统计: 明令禁止=%d 研判=%d 人工确认=%d",
-		counts[classHardDeny], counts[classJudge], counts[classAsk])
+	t.Logf("落库的内置规则分类统计: 明令禁止=%d 研判=%d 记录后自动放行=%d",
+		counts[classHardDeny], counts[classJudge], counts[classAudit])
 }
 
 // 升级路径回归：v0.3.86 全新装（v4 flag 已置、规则已从目录移除）→ v0.3.87
@@ -97,7 +97,7 @@ func TestListenerRuleRepairedOnUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("升级后 listener 规则应被补种: %v", err)
 	}
-	if action != "ask" {
-		t.Fatalf("listener 规则 action=%q，应为 ask", action)
+	if action != "allow" {
+		t.Fatalf("listener 规则 action=%q，应为 allow", action)
 	}
 }

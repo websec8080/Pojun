@@ -1,6 +1,6 @@
 ---
 name: redteam-ops
-description: 拿到初始访问或一个可用凭据后做后渗透时调用——提权、凭据收集、横向移动、域内专项、隧道与数据获取，以及每一步的证据与边界纪律。当 worker 意图涉及「后渗透/提权/横移/域/内网」时使用。
+description: 拿到初始访问或一个可用凭据后做后渗透时调用——提权、凭据收集、横向移动、域内专项、隧道与数据获取，以及每一步的证据与边界纪律。当 worker 意图涉及「后渗透/提权/横移/域/内网」时使用。拿到 shell 后需要稳定回连/持续下发命令时，走平台内建 C2（c2_listener_create→c2_payload→c2_session_approve→c2_task→c2_task_approve），不手搭公网 C2。
 tags:
   cwe: [CWE-269, CWE-522, CWE-250, CWE-732]
   attack: [TA0004, TA0008, TA0006, TA0005, TA0010]
@@ -80,9 +80,34 @@ tags:
 
 ## 回连与 C2（平台内建，别手搭）
 
-- `listener_start` 起监听，返回解析后的回连地址；payload 直接用返回地址生成；
-- 回连落在 `listener_sessions`，逐会话留证；**不要**自建公网 C2；
+拿到 shell 后若需要**稳定回连 / 持续下发命令**（而不是每条命令都靠一次性 shell 重传），
+走平台内建 C2，**不要**自建公网 C2。
+
+### 原生 C2 标准流程（脚本植入体）
+
+1. **建监听器**：`c2_listener_create`（填 `port` 1024-65535 与植入体可达的 `base_url`），
+   创建即启动；后续启停用 `c2_listener_start/stop`。
+2. **生成载荷**：`c2_payload`（`listener_id` + `os` = windows/linux）返回脚本正文；
+   脚本只返回一次、含 bootstrap secret，**不要写进日志或审计**。用 Bash/文件投递到目标并启动。
+3. **批准会话**：植入体上线先落 pending，`c2_sessions` 查看，`c2_session_approve`
+   批准（只批授权范围内主机；拒绝是终态，重新注册会再生成新 pending）。
+4. **下发命令**：`c2_task`（`session_id` + `command`，默认立即下发；`require_approval=true`
+   则需 `c2_task_approve/cancel` 审批）；pending 会话不能下发。
+5. **读结果**：`c2_tasks` 看任务历史/输出，`c2_events` 看启动/上线/审批/错误事件。
+
+### 回连（legacy）与只读
+
+- `listener_start` 起监听返回回连地址，回连落在 `listener_sessions`；`listener_stop` 停止。
+- 只读查询：`c2_sessions` / `c2_tasks` / `c2_events` / `payload_list` / `payload_scan` /
+  `listener_sessions`——核对状态用，不走审批。
+
+### 边界与留痕
+
+- 能力变更类（listener create/start/stop、c2_payload、c2_session_approve、c2_task、
+  c2_task_approve/cancel、payload_generate）会命中平台拦截规则，**记录后自动放行**
+  （拦截审计页可追溯，不再卡人工审批）。
 - 出口形态按平台 C2 配置（direct / SSH 中继 / manual），不自作主张开公网端口。
+- 每步留证：监听器/会话/任务 ID、命令、输出、时间写进 fact 证据链。
 
 ## 证据与失败处理
 

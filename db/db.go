@@ -354,6 +354,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.migrateBuiltinRuleActions(); err != nil {
 		return fmt.Errorf("migrate builtin rule actions: %w", err)
 	}
+	if err := d.migrateBuiltinRuleAskToAllow(); err != nil {
+		return fmt.Errorf("migrate builtin rule ask to allow: %w", err)
+	}
 	if err := d.migrateJudgeTimeoutSeconds(); err != nil {
 		return fmt.Errorf("migrate judge timeout: %w", err)
 	}
@@ -791,8 +794,8 @@ ON CONFLICT DO NOTHING`,
 }
 
 // c2InterceptTools 是原生 C2 / Payload Lab 里「能力变更类」的工具名。它们
-// 进拦截系统的默认启用集，并由内置 ask 规则「[内置] 原生 C2 监听/载荷/任务」
-// 转人工确认；只读查询工具（c2_sessions/c2_tasks/c2_events/payload_list/
+// 进拦截系统的默认启用集，并由内置 audit 规则「[内置] 原生 C2 监听/载荷/任务」
+// 记录后自动放行；只读查询工具（c2_sessions/c2_tasks/c2_events/payload_list/
 // payload_scan）不进拦截、不走审批。
 var c2InterceptTools = []string{
 	"c2_listener_create", "c2_listener_start", "c2_listener_stop",
@@ -802,8 +805,8 @@ var c2InterceptTools = []string{
 }
 
 // seedDefaultInterceptRulesV6 brings the native-C2 / Payload Lab capability
-// tools into the intercept system：新增内置 ask 规则 + 把工具合进已保存的
-// enabled 工具集（未保存的实例走代码默认 defaultEnabledTools，那里也已加入）。
+// tools into the intercept system：新增内置 audit 规则（记录后自动放行）+ 把
+// 工具合进已保存的 enabled 工具集（未保存的实例走代码默认 defaultEnabledTools）。
 func (d *DB) seedDefaultInterceptRulesV6() error {
 	if err := d.seedBuiltinInterceptRulesBatch("v6", "intercept_default_rules_v6_c2"); err != nil {
 		return err
@@ -900,6 +903,50 @@ UPDATE intercept_rules
  WHERE name = '[内置] 启停回连接收器'
    AND timeout_action <> 'allow'`); err != nil {
 		return err
+	}
+	return d.SetSetting(flag, "done")
+}
+
+// migrateBuiltinRuleAskToAllow 把「启停回连接收器」「原生 C2 监听/载荷/任务」两条
+// 内置规则从「人工确认（ask）」改成「记录后自动放行（allow）」。
+//
+// 背景：用户要求去掉能力变更类操作的人工审批——开监听端口、生成植入体、下发
+// 命令不再同步阻塞 worker 等人批，而是放行并留痕到拦截审计页（guard 的 allow
+// 分支本就 Log("allowed")）。这两条规则以前是 ask，命中后 HandleAsk 会同步阻塞。
+//
+// seed 是 first-insert only（ON CONFLICT DO NOTHING），改 seed 对已部署实例无效，
+// 所以用一次性迁移补上。只改 action / message，用旧指纹（action=ask + timeout
+// true/180/allow）判「用户没动过」——用户自己把规则改成 judge/deny/停用/改超时
+// 的行为一律保持。
+func (d *DB) migrateBuiltinRuleAskToAllow() error {
+	const flag = "intercept_builtin_rule_ask_to_allow_v1"
+	if v, _, _ := d.GetSetting(flag); v == "done" {
+		return nil
+	}
+	for _, name := range []string{"[内置] 启停回连接收器", "[内置] 原生 C2 监听/载荷/任务"} {
+		var rule *builtinRule
+		for i := range builtinInterceptRules {
+			if builtinInterceptRules[i].name == name {
+				rule = &builtinInterceptRules[i]
+				break
+			}
+		}
+		if rule == nil {
+			return fmt.Errorf("内置规则 %q 不在规则表中", name)
+		}
+		if _, err := d.Exec(`
+UPDATE intercept_rules
+   SET action = $2,
+       message = $3
+ WHERE name = $1
+   AND action = 'ask'
+   AND timeout_enabled = true
+   AND timeout_seconds = 180
+   AND timeout_action = 'allow'`,
+			rule.name, rule.action, rule.message,
+		); err != nil {
+			return fmt.Errorf("migrate %q ask→allow: %w", name, err)
+		}
 	}
 	return d.SetSetting(flag, "done")
 }

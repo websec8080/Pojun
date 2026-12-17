@@ -105,7 +105,7 @@ UPDATE intercept_rules SET name=$2
 
 		cond := `action=$2 AND timeout_enabled=$3 AND timeout_seconds=$4 AND timeout_action=$5`
 		args := []any{r.name, oldDenyAction, oldDenyTimeoutE, oldDenyTimeoutS, oldDenyTimeoutA}
-		if r.class == classAsk {
+		if r.class == classAudit {
 			args = []any{r.name, oldListenerAction, oldListenerTE, oldListenerTS, oldListenerTA}
 		}
 		if hasOldPat {

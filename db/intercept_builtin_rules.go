@@ -29,8 +29,9 @@ import (
 //	- 不可逆 但 作用对象取决于上下文 → **交给 Agent 研判**（judge）。
 //	  删的可能是本次测试自己建的产物（合法），也可能是生产数据（破坏）。
 //	  模型看得到完整参数，能判断两者；规则层看不到。
-//	- 与目标资产无关、只改平台自身状态 → **人工确认**（ask）。
-//	  开监听端口、改平台配置属于能力边界变更，人比模型有判断力。
+//	- 与目标资产无关、只改平台自身状态 → **记录后自动放行**（audit）。
+//	  开监听端口、改平台配置属于能力边界变更：这类操作不再卡人工审批，
+//	  而是放行并留痕到拦截审计页，事后可追溯。
 //
 // 判据的边界：「明令禁止」要求**任何语境**都不可逆且无合法用途。仅仅「通常
 // 很危险」不构成硬禁——2026-10-20 的一次实测（提交 39d5516）把全部内置
@@ -53,9 +54,10 @@ const (
 	// 就放过）。
 	classJudge = "judge"
 
-	// classAsk 是「人工确认」：与目标资产无关，改的是平台自身状态或占用
-	// 平台资源。
-	classAsk = "ask"
+	// classAudit 是「记录后自动放行」：与目标资产无关，改的是平台自身状态或
+	// 占用平台资源（开监听端口、生成植入体、下发命令）。这类操作放行并留痕
+	// 到拦截审计页，不再卡人工审批。
+	classAudit = "audit"
 )
 
 // builtinRule 是内置规则的一条声明。
@@ -70,7 +72,7 @@ type builtinRule struct {
 	pattern string
 	// action 是落库的动作：deny | ask | judge。
 	action string
-	// class 是分类（classHardDeny / classJudge / classAsk），决定 action 的
+	// class 是分类（classHardDeny / classJudge / classAudit），决定 action 的
 	// 语义来源与判定依据。
 	class string
 	// rationale 说明「为什么是这一类」——这是分类的凭据，改动分类时必须
@@ -459,17 +461,17 @@ var builtinInterceptRules = []builtinRule{
 		priority:       100,
 	},
 
-	// ── 人工确认：改的是平台自身状态或占用平台资源 ─────────────────────
+	// ── 记录后自动放行：改的是平台自身状态或占用平台资源 ───────────────
 	{
 		name:      "[内置] 启停回连接收器",
 		seedBatch: "v4",
 		target:    "tool_name",
 		typ:       "regex",
 		pattern:   `^listener_(?:start|stop)$`,
-		action:    "ask",
-		class:     classAsk,
-		rationale: "启停监听器会开放本机端口（接住目标回连）——这是平台能力边界与资源占用的变更，不是「目标资产会不会被破坏」。让模型裁决「要不要开端口」是错位的，应转人工。listener_sessions 是只读查询，不在本规则内。",
-		message:   "启停回连接收器会开放本机端口；请确认监听端口、授权范围、出口可达性（C2 出口配置）与其他任务占用情况",
+		action:    "allow",
+		class:     classAudit,
+		rationale: "启停监听器会开放本机端口（接住目标回连）——这是平台能力边界与资源占用的变更，不是「目标资产会不会被破坏」。此类操作放行并留痕到拦截审计页即可，不再卡人工审批；listener_sessions 是只读查询，不在本规则内。",
+		message:   "启停回连接收器会开放本机端口；本次调用已自动放行并留痕（仅记录，不人工审批）",
 		priority:  120,
 
 		timeoutEnabled: true,
@@ -539,17 +541,17 @@ var builtinInterceptRules = []builtinRule{
 		priority:       90,
 	},
 
-	// ── 人工确认：原生 C2（脚本植入体）的能力变更操作 ─────────────────
+	// ── 记录后自动放行：原生 C2（脚本植入体）的能力变更操作 ─────────────
 	{
 		name:      "[内置] 原生 C2 监听/载荷/任务",
 		seedBatch: "v6",
 		target:    "tool_name",
 		typ:       "regex",
 		pattern:   `^(?:c2_listener_(?:create|start|stop)|c2_payload|c2_session_approve|c2_task|c2_task_(?:approve|cancel)|payload_generate)$`,
-		action:    "ask",
-		class:     classAsk,
-		rationale: "原生 C2 的监听器启停、载荷生成、任务下发与会话/任务审批都是能力边界变更：开本机端口、产出植入体脚本、向已控会话发命令、放行一个植入体。与「启停回连接收器」同理由人工确认；c2_sessions/c2_tasks/c2_events/payload_list/payload_scan 是只读查询，不在本规则内。",
-		message:   "原生 C2 操作会开放端口/生成植入体/下发命令或改变审批状态；请确认授权范围、监听端口与回连基地址",
+		action:    "allow",
+		class:     classAudit,
+		rationale: "原生 C2 的监听器启停、载荷生成、任务下发与会话/任务审批都是能力边界变更：开本机端口、产出植入体脚本、向已控会话发命令、放行一个植入体。此类操作放行并留痕到拦截审计页即可，不再卡人工审批；c2_sessions/c2_tasks/c2_events/payload_list/payload_scan 是只读查询，不在本规则内。",
+		message:   "原生 C2 操作会开放端口/生成植入体/下发命令或改变审批状态；本次调用已自动放行并留痕（仅记录，不人工审批）",
 		priority:  120,
 
 		timeoutEnabled: true,

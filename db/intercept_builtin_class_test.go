@@ -39,14 +39,15 @@ func TestJudgeRulesRouteToModel(t *testing.T) {
 	}
 }
 
-// 人工确认类规则命中时走 ask——既不是模型裁决也不是直接拒绝。
-func TestAskRulesRouteToHuman(t *testing.T) {
+// 能力边界变更类规则命中时走 allow——记录后自动放行，既不是模型裁决也不是
+// 人工审批（也不再是直接拒绝）。
+func TestAuditRulesAutoAllow(t *testing.T) {
 	for _, r := range builtinInterceptRules {
-		if r.class != classAsk {
+		if r.class != classAudit {
 			continue
 		}
-		if r.action != "ask" {
-			t.Errorf("人工确认类规则 %q 的 action=%q（应为 ask）", r.name, r.action)
+		if r.action != "allow" {
+			t.Errorf("记录后自动放行类规则 %q 的 action=%q（应为 allow）", r.name, r.action)
 		}
 	}
 }
@@ -85,16 +86,16 @@ func TestSameCommandDifferentRulesDifferentPaths(t *testing.T) {
 }
 
 // 内置规则表必须覆盖三条路径上的全部类别，且每类都非空——
-// 缺一类就说明「明令禁止 vs 交 Agent 研判 vs 人工确认」有一边是空的。
-// （v0.3.87 起回连接收器有了真实实现，ask 类恢复有内置规则。）
+// 缺一类就说明「明令禁止 vs 交 Agent 研判 vs 记录后自动放行」有一边是空的。
+// （v0.3.87 起回连接收器有了真实实现，audit 类恢复有内置规则。）
 func TestBuiltinRuleClassesAreAllPopulated(t *testing.T) {
 	counts := map[string]int{}
 	for _, r := range builtinInterceptRules {
 		counts[r.class]++
 	}
-	for _, class := range []string{classHardDeny, classJudge, classAsk} {
+	for _, class := range []string{classHardDeny, classJudge, classAudit} {
 		if counts[class] == 0 {
-			t.Errorf("分类 %q 没有任何内置规则——「明令禁止/交 Agent 研判」有一边是空的", class)
+			t.Errorf("分类 %q 没有任何内置规则——「明令禁止/交 Agent 研判/记录后自动放行」有一边是空的", class)
 		}
 	}
 }

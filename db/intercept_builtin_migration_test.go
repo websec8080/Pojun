@@ -200,13 +200,13 @@ func TestMigrationIsNoOpOnFreshlySeededRules(t *testing.T) {
 		patChanged := hasOldPat && oldPat != r.pattern
 
 		// 判据：action 仍是旧的 deny/ask + timeout 三元组仍是旧的。
-		// 新 seed 插的规则：action 是新的（judge/deny/ask），timeout 是新的。
+		// 新 seed 插的规则：action 是新的（judge/deny/allow），timeout 是新的。
 		// 所以「全新安装的规则」不可能同时满足「action=旧 deny」且「timeout=旧」。
 		isOldFingerprint := r.timeoutSeconds == oldDenyTimeoutS &&
 			r.timeoutAction == oldDenyTimeoutA &&
 			!r.timeoutEnabled &&
 			r.action == oldDenyAction
-		if r.class == classAsk {
+		if r.class == classAudit {
 			isOldFingerprint = r.timeoutSeconds == oldListenerTS &&
 				r.timeoutAction == oldListenerTA &&
 				r.timeoutEnabled == oldListenerTE &&
@@ -218,8 +218,9 @@ func TestMigrationIsNoOpOnFreshlySeededRules(t *testing.T) {
 			// 所以要看新消息是否也相同——相同则纯幂等，不同则迁移会改写
 			// 用户可见的说明文字。
 			//
-			// listener 规则就是这种情况：它的动作从一开始就是 ask/180s/allow，
-			// 与新定义完全一致。
+			// 2026-12 起能力变更类规则（audit）的 action 已从 ask 改成 allow，
+			// 不再匹配旧「ask」指纹，本分支当前不会触发——仅作为「某条规则与旧
+			// 默认完全一致」时的回归护栏保留。
 			if !builtinRuleMessageUnchanged(r.name) {
 				t.Errorf("规则 %q 的新定义与旧默认完全一致，但消息不同——迁移会改写用户可见的说明文字",
 					r.name)
