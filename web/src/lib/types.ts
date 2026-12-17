@@ -2105,6 +2105,49 @@ export interface SSTask {
   endTime?: string;
 }
 
+// ---- 资产合集（命名成员清单，可由 FOFA 同步产生，作为任务目标）----
+export interface Collection {
+  id: number;
+  name: string;
+  query: string;
+  source: string;
+  member_count: number;
+  created_at: string;
+}
+
+// ---- FOFA 资产同步 ----
+export interface FofaStatus {
+  configured: boolean;
+  reachable: boolean;
+  email: string;
+}
+
+export interface FofaRow {
+  host: string;
+  ip: string;
+  port: string;
+  protocol: string;
+  domain: string;
+  title: string;
+  server: string;
+}
+
+export interface FofaQueryResult {
+  total: number;
+  mode: string;
+  rows: FofaRow[];
+}
+
+export interface FofaSyncResult {
+  synced: Record<string, number>;
+  total: number;
+  imported: number;
+  truncated: boolean;
+  collection: { id: number; name: string; members: number } | null;
+  warnings: string[] | null;
+  errors: string[] | null;
+}
+
 // ConvTokenSummary — one conversation's token total (+ profile/date) for merging
 // chat usage into the dashboard token stats. GET /api/tokens/conversations.
 export interface ConvTokenSummary {

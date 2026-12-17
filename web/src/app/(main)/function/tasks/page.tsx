@@ -130,6 +130,7 @@ import type {
   AssetInterceptRuleInput,
   ChatAttachment,
   CleanupJob,
+  Collection,
   Company,
   DeleteTaskOptions,
   DeleteTaskResult,
@@ -3109,6 +3110,65 @@ function CompanyPicker({
   );
 }
 
+function CollectionPicker({
+  collections,
+  value,
+  onValueChange,
+  portalContainer,
+}: {
+  collections: Collection[];
+  value: number[];
+  onValueChange: (value: number[]) => void;
+  portalContainer?: React.RefObject<HTMLElement | null>;
+}) {
+  const collectionsByID = React.useMemo(
+    () => new Map(collections.map((c) => [String(c.id), c])),
+    [collections],
+  );
+  const collectionIDs = React.useMemo(() => collections.map((c) => String(c.id)), [collections]);
+  const selectedIDs = React.useMemo(() => value.map(String), [value]);
+
+  return (
+    <Combobox
+      items={collectionIDs}
+      itemToStringValue={(id) => {
+        const c = collectionsByID.get(id);
+        return c ? `${c.name}（${c.member_count} 个成员）` : `合集 #${id}`;
+      }}
+      multiple
+      value={selectedIDs}
+      onValueChange={(next) => onValueChange(next.map(Number).filter(Number.isFinite))}
+    >
+      <ComboboxChips>
+        <ComboboxValue>
+          {selectedIDs.map((id) => (
+            <ComboboxChip key={id}>{collectionsByID.get(id)?.name ?? `合集 #${id}`}</ComboboxChip>
+          ))}
+        </ComboboxValue>
+        <ComboboxChipsInput id="task-collections" placeholder="搜索合集名称" />
+      </ComboboxChips>
+      <ComboboxContent portalContainer={portalContainer}>
+        <ComboboxEmpty>没有匹配的合集</ComboboxEmpty>
+        <ComboboxList>
+          {(id) => {
+            const c = collectionsByID.get(id);
+            return (
+              <ComboboxItem key={id} value={id}>
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium">{c?.name ?? `合集 #${id}`}</span>
+                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                    {c?.member_count ?? 0} 个成员
+                  </span>
+                </div>
+              </ComboboxItem>
+            );
+          }}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  );
+}
+
 type CategoryManagementView = number | "uncategorized" | "new";
 
 function CategoryDropTarget({
@@ -3547,8 +3607,10 @@ function CreateTaskSheet({
   const [selectedTemplateID, setSelectedTemplateID] = React.useState<number | null>(null);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [companies, setCompanies] = React.useState<Company[]>([]);
+  const [collections, setCollections] = React.useState<Collection[]>([]);
   const [sourceTaskIDs, setSourceTaskIDs] = React.useState<string[]>([]);
   const [companyIDs, setCompanyIDs] = React.useState<number[]>([]);
+  const [collectionIDs, setCollectionIDs] = React.useState<number[]>([]);
   const [llmProfileIDs, setLLMProfileIDs] = React.useState<string[]>([]);
   const [creating, setCreating] = React.useState(false);
   const [timeoutMin, setTimeoutMin] = React.useState(""); // 任务级超时(分钟);空/0 = 不限时
@@ -3582,6 +3644,10 @@ function CreateTaskSheet({
       .companies()
       .then(setCompanies)
       .catch(() => setCompanies([]));
+    api
+      .collections()
+      .then(setCollections)
+      .catch(() => setCollections([]));
   }, []);
 
   // pickFiles uploads the chosen files into this draft's staging dir and appends their
@@ -3632,6 +3698,7 @@ function CreateTaskSheet({
         llmProfileIds: llmProfileIDs.map(Number),
         sourceTaskIds: sourceTaskIDs,
         companyIds: companyIDs,
+        collectionIds: collectionIDs,
         timeoutSeconds: timeoutSec,
         seedFirstIntent,
         planHeartbeatSeconds: heartbeatSec,
@@ -3651,6 +3718,7 @@ function CreateTaskSheet({
       setSelectedTemplateID(null);
       setSourceTaskIDs([]);
       setCompanyIDs([]);
+      setCollectionIDs([]);
       setLLMProfileIDs([]);
       setTimeoutMin("");
       setHeartbeatMin("10");
@@ -3795,6 +3863,19 @@ function CreateTaskSheet({
               <FieldDescription>
                 创建任务时会将所选企业当前已有资产加入“测试资产”，并将域名、IP、CIDR、ICP 和企业关键词提供给 Agent
                 作为范围上下文；不会自动生成意图或强制改变执行目标。
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="task-collections">关联资产合集</FieldLabel>
+              <CollectionPicker
+                collections={collections}
+                value={collectionIDs}
+                onValueChange={setCollectionIDs}
+                portalContainer={sheetContentRef}
+              />
+              <FieldDescription>
+                将所选合集（FOFA 同步产生的显式成员清单）的资产作为测试目标（task_scope kind=collection），
+                并快照成员进任务资产；不会自动生成意图或强制改变执行目标。
               </FieldDescription>
             </Field>
             <Field>

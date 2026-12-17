@@ -27,6 +27,7 @@ import type {
   BatchControlItem,
   ChatAttachment,
   CommandRecord,
+  Collection,
   Company,
   ScopeRow,
   CompanyScopeMutation,
@@ -168,6 +169,9 @@ import type {
   MFAStatus,
   StatusBar,
   EgressStatus,
+  FofaQueryResult,
+  FofaStatus,
+  FofaSyncResult,
   UpdateProxyTestResult,
   TLSACMEConfig,
   TLSCertInfo,
@@ -395,6 +399,7 @@ export const api = {
     llmProfileIds?: number[];
     sourceTaskIds?: string[];
     companyIds?: number[];
+    collectionIds?: number[];
     timeoutSeconds?: number;
     seedFirstIntent?: boolean;
     planHeartbeatSeconds?: number;
@@ -410,6 +415,7 @@ export const api = {
       llm_profile_ids: input.llmProfileIds ?? [],
       source_task_ids: input.sourceTaskIds ?? [],
       company_ids: input.companyIds ?? [],
+      collection_ids: input.collectionIds ?? [],
       timeout_seconds: input.timeoutSeconds ?? 0,
       seed_first_intent: input.seedFirstIntent ?? false,
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
@@ -1824,6 +1830,19 @@ llmPresets: () => get<{ presets: LLMPreset[] }>("/llm/presets"),
       warnings: string[] | null;
       errors: string[] | null;
     }>("/sync/scopesentry/sync", body),
+
+  // ---- 资产合集（命名成员清单，可由 FOFA 同步产生，作为任务目标）----
+  collections: () => get<{ collections: Collection[] }>("/collections").then((r) => arr(r.collections)),
+  deleteCollection: (id: number) => del<{ deleted: boolean }>(`/collections/${id}`),
+
+  // ---- 资产同步 (FOFA 数据源) ----
+  fofaStatus: () => get<FofaStatus>("/sync/fofa/status"),
+  fofaDatasource: (body: { email?: string; key?: string }) =>
+    post<{ configured: boolean; email: string }>("/sync/fofa/datasource", body),
+  fofaQuery: (body: { query: string; size?: number }) =>
+    post<FofaQueryResult>("/sync/fofa/query", body),
+  fofaSync: (body: { query: string; size?: number; collection_name?: string; page_size?: number }) =>
+    post<FofaSyncResult>("/sync/fofa/sync", body),
 
   // ---- skills (文件系统) ----
   skills: () => get<{ skills: SkillItem[] }>("/skills").then((r) => arr(r.skills)),
