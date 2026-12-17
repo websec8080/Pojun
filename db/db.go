@@ -422,6 +422,7 @@ var builtinSkillVisibility = map[string][]string{
 	"src-acceptance":           {"planner", "pentest", "retester", "reporter", "worker"},
 	// 场景专项
 	"redteam-ops":              {"pentest", "worker"},
+	"linux-privesc":            {"pentest", "worker"},
 	"redteam-opsec":            {"pentest", "worker"},
 	"cloud-attack-methods":     {"pentest", "worker"},
 	"active-directory-attack":  {"pentest", "worker"},
