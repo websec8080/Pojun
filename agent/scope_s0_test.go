@@ -7,8 +7,8 @@ import (
 	"github.com/chu0119/pojun/db"
 )
 
-// S0：HTTP 请求在发送前判范围；越界主机直接拒绝（不再事后警告）。
-func TestTargetScopeErrorBlocksBeforeSend(t *testing.T) {
+// 软约束：HTTP 请求前记范围账，但越界目标不再被硬拦（对齐 ARTEX）。
+func TestNoteTargetScopeAllowsOutOfScope(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()
 	task, err := d.CreateTask("scope-s0-http", "goal", nil, 0, 0)
@@ -16,19 +16,26 @@ func TestTargetScopeErrorBlocksBeforeSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
-	if _, err := d.Assets().AddAgentScope(task.ID, "root_domain", "example.com", "test", "manual"); err != nil {
+	as := d.Assets()
+	if _, err := as.AddAgentScope(task.ID, "root_domain", "example.com", "test", "manual"); err != nil {
 		t.Fatal(err)
 	}
 
 	ts := NewToolSet(nil, "worker")
 	ts.SetTaskID(task.ID)
-	ts.SetAssetStore(d.Assets(), d.Companies())
+	ts.SetAssetStore(as, d.Companies())
 
-	if msg := ts.targetScopeError("https://api.example.com/x"); msg != "" {
-		t.Fatalf("范围内目标不应被拒绝: %s", msg)
+	ts.noteTargetScope("https://api.example.com/x") // 范围内：不记账
+	if rows, _ := as.ListScopeViolations(task.ID, 10); len(rows) != 0 {
+		t.Fatalf("范围内目标不应记越界账: %+v", rows)
 	}
-	if msg := ts.targetScopeError("https://other.com/x"); msg == "" {
-		t.Fatal("范围外目标必须在发送前被拒绝")
+	ts.noteTargetScope("https://other.com/x") // 范围外：只记账不拦截
+	rows, err := as.ListScopeViolations(task.ID, 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("范围外目标应记一条越界账: rows=%+v err=%v", rows, err)
+	}
+	if rows[0].Kind != "http_scope" || rows[0].Target != "other.com" {
+		t.Fatalf("unexpected violation: %+v", rows[0])
 	}
 
 	// 没有 scope 行 = 未配置，不等于越界。
@@ -40,8 +47,9 @@ func TestTargetScopeErrorBlocksBeforeSend(t *testing.T) {
 	ts2 := NewToolSet(nil, "worker")
 	ts2.SetTaskID(task2.ID)
 	ts2.SetAssetStore(d.Assets(), d.Companies())
-	if msg := ts2.targetScopeError("https://other.com/x"); msg != "" {
-		t.Fatalf("未配置范围的任务不应被硬拦: %s", msg)
+	ts2.noteTargetScope("https://other.com/x")
+	if rows, _ := d.Assets().ListScopeViolations(task2.ID, 10); len(rows) != 0 {
+		t.Fatalf("未配置范围的任务不应记越界账: %+v", rows)
 	}
 }
 

@@ -734,7 +734,7 @@ func (t *ToolSet) removeTaskScope() actool.CoreTool {
 		"移除【本任务】里由 Agent 自己通过 add_task_scope 添加的范围（source=agent）。\n"+
 			"用于纠正错误/过宽/拼错的授权范围；**不能**删除运营者手填、导入或系统自动登记的 scope。\n"+
 			"参数：id（推荐，来自 list_task_scope）或 kind+value；批量用 entries；必须给 reason（审计）。\n"+
-			"移除范围会缩小授权边界与覆盖度分母；移除后该目标的新请求会被 [scope_blocked] 拒绝。",
+			"移除范围会缩小授权边界与覆盖度分母；移除后该目标的新请求会被记为越界（scope_violations），供审计与纠偏。",
 		obj(map[string]any{
 			"id":      intp("范围行 id（来自 list_task_scope）"),
 			"kind":    str("company / root_domain / subdomain / ip / cidr / icp / keyword"),

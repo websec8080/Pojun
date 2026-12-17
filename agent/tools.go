@@ -1752,7 +1752,7 @@ func (t *ToolSet) retireIntent() actool.CoreTool {
 			"真实业务入口已在别处定位到、或该方向已被结论排除。退役不删除证据/血缘，只置为 deleted 并记录原因，"+
 			"之后不会再被 worker 领取。正在执行的意图不能退役——先用 kill_work 终止。\n"+
 			"护栏：每轮最多 6 条；因『重复』退役必须用 superseded_by 指明存活的替代意图（不能指向已退役的）；"+
-			"授权/合规/范围类理由会被平台拒绝（运行时校验）；例外：理由引用了平台范围闸门的真实拒绝（如 [scope_blocked]、资产被拦截规则拒绝）时按前提失效接受。"+
+			"授权/合规/范围类理由会被平台拒绝（运行时校验）；例外：理由引用了平台范围闸门的真实拒绝（如资产被拦截规则拒绝）时按前提失效接受。"+
 			"声称『前提失效』时必须在 reason 里引用否定它的事实/finding 节点号。",
 		obj(map[string]any{
 			"ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "要退役的意图节点 id（必须是 open 状态，可多条；本轮累计最多 6 条）"},

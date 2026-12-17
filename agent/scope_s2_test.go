@@ -2,8 +2,8 @@ package agent
 
 import "testing"
 
-// S2 闸 4：请求前范围拦截要记一笔账，供 planner 纠偏。
-func TestHTTPScopeBlockRecordsViolation(t *testing.T) {
+// 软约束：请求前范围检查只记账，越界不再拦截，但仍保留一条越界账。
+func TestHTTPScopeNoteRecordsViolation(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()
 	task, err := d.CreateTask("scope-s2-http", "goal", nil, 0, 0)
@@ -18,9 +18,7 @@ func TestHTTPScopeBlockRecordsViolation(t *testing.T) {
 	ts := NewToolSet(nil, "worker")
 	ts.SetTaskID(task.ID)
 	ts.SetAssetStore(as, d.Companies())
-	if msg := ts.targetScopeError("https://outside-s2-http.example/x"); msg == "" {
-		t.Fatal("expected out-of-scope block")
-	}
+	ts.noteTargetScope("https://outside-s2-http.example/x")
 	rows, err := as.ListScopeViolations(task.ID, 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("violations=%+v err=%v", rows, err)

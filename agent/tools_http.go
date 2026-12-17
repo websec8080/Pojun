@@ -48,27 +48,26 @@ import (
 	"github.com/chu0119/pojun/opsec"
 )
 
-// targetScopeError 在请求发出前做一次「是否落在 task_scope 内」的硬检查。
-// S0 起越界请求不发出：直接返回错误，而不是事后 scope_warning。
-// 任务没有 scope 行时视为未配置（不等于越界）放行；查询失败按越界拒绝。
-func (t *ToolSet) targetScopeError(rawURL string) string {
+// noteTargetScope 在请求发出前记一次范围账：目标不在任务已批准范围时写一条
+// scope_violations 供 planner 纠偏与运营者排查，但不拦截请求（授权边界改为软约束，
+// 对齐 ARTEX 的「范围外不碰」提示词口径）。任务没有 scope 行视为未配置、不记账；
+// scope 读取失败按未配置放行并记账，避免 DB 抖动卡死正常任务。
+func (t *ToolSet) noteTargetScope(rawURL string) {
 	if t.as == nil || t.taskID == 0 {
-		return ""
+		return
 	}
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Hostname() == "" {
-		return ""
+		return
 	}
 	allowed, hasScope, err := t.as.ScopeAllowsHost(t.taskID, u.Hostname())
 	if err != nil {
-		t.noteScopeViolation(db.ScopeViolationHTTP, u.Hostname(), 0, "scope 读取失败，请求未发出")
-		return fmt.Sprintf("[scope_blocked] 无法校验目标 %s 是否在授权范围内（%v）：请求未发出。范围读取失败按范围外处理，请稍后重试，不要绕过。", u.Hostname(), err)
+		t.noteScopeViolation(db.ScopeViolationHTTP, u.Hostname(), 0, "scope 读取失败，按未配置放行")
+		return
 	}
-	if !hasScope || allowed {
-		return ""
+	if hasScope && !allowed {
+		t.noteScopeViolation(db.ScopeViolationHTTP, u.Hostname(), 0, "不在本任务已批准范围（软约束放行）")
 	}
-	t.noteScopeViolation(db.ScopeViolationHTTP, u.Hostname(), 0, "不在本任务已批准范围，请求未发出")
-	return fmt.Sprintf("[scope_blocked] 目标 %s 不在本任务 scope 内：请求未发出。若确属目标，请先由运营者把该主机加入本任务范围，再重试。", u.Hostname())
 }
 
 // SetEgressProxy 注入出站代理（与 Bash 子进程的 HTTP_PROXY 同源）。
@@ -703,10 +702,8 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			if strings.TrimSpace(a.URL) == "" {
 				return actool.Errorf("url 必填"), nil
 			}
-			// S0：范围判定在发请求之前；越界直接拒绝，请求不会打到目标。
-			if msg := t.targetScopeError(a.URL); msg != "" {
-				return actool.Errorf(msg), nil
-			}
+			// 范围判定：越界只记账不拦截（软约束）。
+			t.noteTargetScope(a.URL)
 			if t.dryRun && !isSafeHTTPMethod(a.Method) {
 				return actool.Errorf(fmt.Sprintf("dry-run 模式禁止状态变更请求（%s）；只允许 GET/HEAD/OPTIONS。需要登录会话时用 session_login（不受此限）。", strings.ToUpper(strings.TrimSpace(a.Method)))), nil
 			}
@@ -801,10 +798,8 @@ func (t *ToolSet) sessionLogin() actool.CoreTool {
 			if strings.TrimSpace(a.Session) == "" || (a.CredentialID <= 0 && strings.TrimSpace(a.URL) == "") {
 				return actool.Errorf("session 必填；使用显式登录时 url 必填（credential_id 会提供登录地址）"), nil
 			}
-			// S0：登录请求同样先判范围，越界不发送（也不去取凭据）。
-			if msg := t.targetScopeError(a.URL); msg != "" {
-				return actool.Errorf(msg), nil
-			}
+			// 登录请求同样记范围账：越界只记账不拦截。
+			t.noteTargetScope(a.URL)
 			jarPath := t.sessionJarPath(a.Session)
 			if jarPath == "" {
 				return actool.Errorf("session 名非法或任务工作目录不可用"), nil
