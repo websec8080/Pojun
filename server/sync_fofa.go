@@ -33,6 +33,7 @@ const (
 	fofaDefaultPage   = 100                                             // 默认分页大小
 	settingFofaEmail  = "fofa.email"
 	settingFofaKey    = "fofa.key"
+	settingFofaLegacy = "fofa_api_key" // 旧版 FOFA MCP 留存的 key-only 凭据，作为未配置时的回退
 	fofaClientTimeout = 25 * time.Second
 )
 
@@ -56,13 +57,18 @@ type fofaSearchResp struct {
 	Results [][]string `json:"results"`
 }
 
-// fofaCreds reads the stored FOFA email + key from settings.
+// fofaCreds reads the stored FOFA email + key from settings. When the sync
+// credential (fofa.key) is unset, it falls back to the legacy FOFA MCP key-only
+// credential (fofa_api_key) so a pre-existing key still works without re-entry.
 func (s *Server) fofaCreds() (email, key string) {
 	if s.m == nil || s.m.pg == nil {
 		return "", ""
 	}
 	email, _, _ = s.m.pg.GetSetting(settingFofaEmail)
 	key, _, _ = s.m.pg.GetSetting(settingFofaKey)
+	if key == "" {
+		key, _, _ = s.m.pg.GetSetting(settingFofaLegacy)
+	}
 	return strings.TrimSpace(email), strings.TrimSpace(key)
 }
 
