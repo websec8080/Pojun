@@ -75,21 +75,53 @@ func shareWorkspace(dataDir string, uid, gid int) error {
 // shareTree walks root and gives the executor identity ownership of every entry:
 // directories become 0775 setgid (new children inherit the group), files 0664.
 // A symlink is chowned without being followed. Best-effort per entry.
+//
+// The walk runs on every startup, so entries that already have the right owner
+// and mode are skipped: WalkDir's DirEntry carries the lstat result, so the check
+// costs no extra syscall and a large task tree is a no-op after the first chown
+// instead of re-issuing chown/chmod for every file on every boot.
 func shareTree(root string, uid, gid int) error {
+	u, g := uint32(uid), uint32(gid)
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
+		info, err := d.Info()
+		if err != nil {
+			return nil // entry vanished during the walk; next startup re-checks it
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			// Ownership can't be inspected here; fall back to unconditional best-effort.
+			if d.Type()&fs.ModeSymlink != 0 {
+				_ = os.Lchown(path, uid, gid)
+			} else {
+				_ = os.Chown(path, uid, gid)
+			}
+			return nil
+		}
 		if d.Type()&fs.ModeSymlink != 0 {
+			if st.Uid == u && st.Gid == g {
+				return nil
+			}
 			_ = os.Lchown(path, uid, gid)
 			return nil
 		}
+		wantOwner := st.Uid == u && st.Gid == g
 		if d.IsDir() {
-			_ = os.Chown(path, uid, gid)
-			_ = os.Chmod(path, 0o775|os.ModeSetgid)
+			if !wantOwner {
+				_ = os.Chown(path, uid, gid)
+			}
+			if m := info.Mode(); m.Perm() != 0o775 || m&fs.ModeSetgid == 0 {
+				_ = os.Chmod(path, 0o775|os.ModeSetgid)
+			}
 		} else {
-			_ = os.Chown(path, uid, gid)
-			_ = os.Chmod(path, 0o664)
+			if !wantOwner {
+				_ = os.Chown(path, uid, gid)
+			}
+			if info.Mode().Perm() != 0o664 {
+				_ = os.Chmod(path, 0o664)
+			}
 		}
 		return nil
 	})

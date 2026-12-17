@@ -3,6 +3,8 @@
 package server
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -51,4 +53,41 @@ func hasEntry(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestShareTreeIdempotent(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(root, "f.txt")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Use the current identity so the test is deterministic under root and non-root:
+	// chown to self is a no-op, chmod still runs and is observable.
+	uid, gid := os.Getuid(), os.Getgid()
+	if err := shareTree(root, uid, gid); err != nil {
+		t.Fatalf("first walk: %v", err)
+	}
+	if err := shareTree(root, uid, gid); err != nil {
+		t.Fatalf("second walk (idempotent): %v", err)
+	}
+
+	fi, err := os.Stat(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o664 {
+		t.Fatalf("file mode = %v, want 0664", fi.Mode().Perm())
+	}
+	di, err := os.Stat(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode().Perm() != 0o775 || di.Mode()&os.ModeSetgid == 0 {
+		t.Fatalf("dir mode = %v, want 0775 setgid", di.Mode())
+	}
 }
