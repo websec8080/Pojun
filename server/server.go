@@ -400,7 +400,13 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			return a.TaskTimeoutWrapupMaxTurns, true
 		}
 		// scope_auto_approve 策略注入（默认 all；POJUN_SCOPE_AUTO_APPROVE/设置页可覆盖）。
+		// 只 set 在 pg 上不够：Manager.Assets() 返回的是 NewManager 里缓存的 AssetStore，
+		// 它在策略 provider 注入之前就以 nil 被捕获，agent 工作线程（engine.go 用 e.m.assets）
+		// 拿到的仍是 nil → 策略恒按 off（申请必进 pending）。因此缓存实例也要同步注入。
 		m.pg.SetScopeAutoApprove(func() string { return scopeAutoApproveFromPG(m.pg) })
+		if as := m.Assets(); as != nil {
+			as.SetScopeAutoApprove(func() string { return scopeAutoApproveFromPG(m.pg) })
+		}
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools)        // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		agent.SetCweSkillIndex(BuildCweSkillIndex(s.skillDir)) // CWE→方法论 skill 联动（漏洞情报工具输出 related_skills）
 		// 只放二进制、漏带 skills/ 是常见部署错误（内部版 v0.12.50 同款）：技能库会
