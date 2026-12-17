@@ -70,9 +70,7 @@ func (t *ToolSet) jobsDir() string {
 		return ""
 	}
 	j := filepath.Join(dir, "jobs")
-	if err := os.MkdirAll(j, 0o755); err != nil {
-		return ""
-	}
+	makeWritableDir(j)
 	return j
 }
 

@@ -504,9 +504,7 @@ func (t *ToolSet) diffResponses() actool.CoreTool {
 				return actool.Errorf("本次 run 没有绑定工作目录，无法写出差分脚本——" +
 					"请改用文件模式（先用 Bash 取好两个响应并存成文件，再给 file_a/file_b）"), nil
 			}
-			if err := os.MkdirAll(workDir, 0o755); err != nil {
-				return actool.Errorf("创建工作目录失败: " + err.Error()), nil
-			}
+			makeWritableDir(workDir)
 			scriptPath, err := WriteDiffScript(workDir)
 			if err != nil {
 				return actool.Errorf("写出差分脚本失败: " + err.Error()), nil

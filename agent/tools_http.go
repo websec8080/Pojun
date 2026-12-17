@@ -190,11 +190,11 @@ func (j *jarStore) saveLocked() error {
 		fmt.Fprintf(&b, "%s%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
 			prefix, e.Domain, sub, e.Path, sec, e.Expires, e.Name, e.Value)
 	}
-	if err := os.MkdirAll(filepath.Dir(j.path), 0o700); err != nil {
-		return err
-	}
+	makeWritableDir(filepath.Dir(j.path))
 	tmp := j.path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+	// 0660（setgid 目录继承 executor 组）让降权后的 curl -b/-c 能读能写这个 jar，
+	// 且不带 other 位：只有 root 和 executor 组能访问，不会外泄登录态。
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o660); err != nil {
 		return err
 	}
 	return os.Rename(tmp, j.path)

@@ -10,7 +10,6 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 
 	"github.com/chu0119/pojun/db"
-	"os"
 	"path/filepath"
 )
 
@@ -315,8 +314,6 @@ func (t *ToolSet) sessionJarPath(name string) string {
 		root = filepath.Dir(root)
 	}
 	dir := filepath.Join(root, "shared", "sessions")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return ""
-	}
+	makeWritableDir(dir)
 	return filepath.Join(dir, clean+".jar")
 }

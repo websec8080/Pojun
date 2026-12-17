@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,18 @@ func prepareExecHome(p *execpriv.Privilege, dataDir string) error {
 // trees, so the dropped bash subprocess can write its working directory and
 // modify the files the in-process agent tools wrote there. Only these two trees
 // are shared; the rest of the data directory stays root-only.
+//
+// The walk is a migration, not a per-boot duty: after it has run once for a given
+// identity, the task and session trees are already executor-writable and the
+// marker records that. New directories created at runtime are made writable by
+// makeWritableDir, and new files inherit the executor's group and umask 002, so
+// skipping the walk on later boots is safe. The marker is only an optimization:
+// a missing, mismatched or unwritable marker simply means the walk runs again.
 func shareWorkspace(dataDir string, uid, gid int) error {
+	marker := filepath.Join(dataDir, "exec-shared.marker")
+	if markerMatches(marker, uid, gid) {
+		return nil
+	}
 	for _, sub := range []string{"tasks", "sessions"} {
 		root := filepath.Join(dataDir, sub)
 		if err := os.MkdirAll(root, 0o755); err != nil {
@@ -69,7 +81,25 @@ func shareWorkspace(dataDir string, uid, gid int) error {
 			return err
 		}
 	}
+	if err := writeMarker(marker, uid, gid); err != nil {
+		log.Printf("[exec] could not write the workspace-share marker %s: %v", marker, err)
+	}
 	return nil
+}
+
+// markerMatches reports whether the workspace-share marker records the same
+// identity, in which case the trees are already shared and the walk can be skipped.
+func markerMatches(path string, uid, gid int) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(b)) == fmt.Sprintf("%d:%d", uid, gid)
+}
+
+// writeMarker records the identity the workspace was last shared for.
+func writeMarker(path string, uid, gid int) error {
+	return os.WriteFile(path, []byte(fmt.Sprintf("%d:%d\n", uid, gid)), 0o644)
 }
 
 // shareTree walks root and gives the executor identity ownership of every entry:

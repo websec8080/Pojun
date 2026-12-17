@@ -91,3 +91,50 @@ func TestShareTreeIdempotent(t *testing.T) {
 		t.Fatalf("dir mode = %v, want 0775 setgid", di.Mode())
 	}
 }
+
+func TestMarkerMatches(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "exec-shared.marker")
+
+	if markerMatches(marker, 10001, 10001) {
+		t.Fatal("missing marker should not match")
+	}
+	if err := writeMarker(marker, 10001, 10001); err != nil {
+		t.Fatal(err)
+	}
+	if !markerMatches(marker, 10001, 10001) {
+		t.Fatal("written marker should match")
+	}
+	if markerMatches(marker, 10001, 20002) {
+		t.Fatal("different gid should not match")
+	}
+	if err := os.WriteFile(marker, []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if markerMatches(marker, 10001, 10001) {
+		t.Fatal("garbage marker should not match")
+	}
+}
+
+func TestShareWorkspaceWritesMarker(t *testing.T) {
+	dataDir := t.TempDir()
+	uid, gid := os.Getuid(), os.Getgid()
+
+	marker := filepath.Join(dataDir, "exec-shared.marker")
+	if err := shareWorkspace(dataDir, uid, gid); err != nil {
+		t.Fatalf("first shareWorkspace: %v", err)
+	}
+	if !markerMatches(marker, uid, gid) {
+		t.Fatalf("marker not written after first shareWorkspace")
+	}
+
+	// Same identity skips; a different gid invalidates the marker and walks again.
+	if err := shareWorkspace(dataDir, uid, gid); err != nil {
+		t.Fatalf("second shareWorkspace: %v", err)
+	}
+	if err := shareWorkspace(dataDir, uid, gid+1); err != nil {
+		t.Fatalf("shareWorkspace with different gid: %v", err)
+	}
+	if !markerMatches(marker, uid, gid+1) {
+		t.Fatalf("marker should now record the new identity")
+	}
+}
