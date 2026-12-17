@@ -62,6 +62,11 @@ func (d *DB) hydrateTaskContext(t *Task) error {
 		return err
 	}
 	t.CompanyIDs = companies
+	collections, err := d.TaskCollectionIDs(t.ID)
+	if err != nil {
+		return err
+	}
+	t.CollectionIDs = collections
 	applyTaskLLMContext(t, legacyProfileID, activeProfileID, revision, chain)
 	return nil
 }
@@ -110,6 +115,7 @@ type taskBatchContext struct {
 	chain           []TaskLLMProfile
 	sourceIDs       []int64
 	companyIDs      []int64
+	collectionIDs   []int64
 }
 
 // hydrateTasksContext loads every task's LLM chain, source tasks, and company
@@ -238,10 +244,35 @@ ORDER BY task_id, id`, ids)
 	}
 	rows.Close()
 
+	rows, err = d.Query(`
+SELECT task_id, collection_id
+FROM task_scope
+WHERE task_id=ANY($1::bigint[]) AND kind='collection' AND collection_id IS NOT NULL AND state='approved'
+ORDER BY task_id, id`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var taskID, collectionID int64
+		if err := rows.Scan(&taskID, &collectionID); err != nil {
+			rows.Close()
+			return err
+		}
+		if context := contexts[taskID]; context != nil {
+			context.collectionIDs = append(context.collectionIDs, collectionID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
 	for id, context := range contexts {
 		task := byID[id]
 		task.SourceTaskIDs = context.sourceIDs
 		task.CompanyIDs = context.companyIDs
+		task.CollectionIDs = context.collectionIDs
 		applyTaskLLMContext(
 			task,
 			context.legacyProfileID,
@@ -322,6 +353,28 @@ ORDER BY p.position NULLS LAST`, taskID)
 
 func (d *DB) TaskSourceIDs(taskID int64) ([]int64, error) {
 	rows, err := d.Query(`SELECT source_task_id FROM task_relations WHERE task_id=$1 ORDER BY created_at, source_task_id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// TaskCollectionIDs returns the collections whose asset scopes are available to
+// the task. The task_scope rows remain the single source of truth.
+func (d *DB) TaskCollectionIDs(taskID int64) ([]int64, error) {
+	rows, err := d.Query(`
+SELECT collection_id FROM task_scope
+WHERE task_id=$1 AND kind='collection' AND collection_id IS NOT NULL AND state='approved'
+ORDER BY id`, taskID)
 	if err != nil {
 		return nil, err
 	}

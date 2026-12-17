@@ -1397,6 +1397,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sync/scopesentry/projects", s.syncSSProjects)
 	mux.HandleFunc("GET /api/sync/scopesentry/tasks", s.syncSSTasks)
 	mux.HandleFunc("POST /api/sync/scopesentry/sync", s.syncSSRun)
+	// 资产合集（FOFA 同步产生的显式成员清单）
+	mux.HandleFunc("GET /api/collections", s.listCollections)
+	mux.HandleFunc("DELETE /api/collections/{id}", s.deleteCollection)
+	// 资产同步 — FOFA 数据源
+	mux.HandleFunc("GET /api/sync/fofa/status", s.syncFofaStatus)
+	mux.HandleFunc("POST /api/sync/fofa/datasource", s.syncFofaDatasource)
+	mux.HandleFunc("POST /api/sync/fofa/query", s.syncFofaQuery)
+	mux.HandleFunc("POST /api/sync/fofa/sync", s.syncFofaRun)
 	// Skill CRUD (文件系统)
 	mux.HandleFunc("GET /api/skills", s.fsListSkills)
 	mux.HandleFunc("POST /api/skills", s.fsCreateSkill)
@@ -2077,6 +2085,7 @@ type createTaskReq struct {
 	LLMProfileIDs        []int64  `json:"llm_profile_ids,omitempty"`   // 有序任务级配置链;第一项初始生效
 	SourceTaskIDs        []string `json:"source_task_ids,omitempty"`   // 仅直接、只读继承的来源任务
 	CompanyIDs           []int64  `json:"company_ids,omitempty"`       // 关联企业范围并快照关联当前企业资产;不复制资产或强制生成意图
+	CollectionIDs        []int64  `json:"collection_ids,omitempty"`    // 关联资产合集(FOFA 同步产物)并快照成员资产;不参与企业归属
 	TimeoutSeconds       int      `json:"timeout_seconds"`             // 任务级超时(秒);0/省略=不限时
 	PlanHeartbeatSeconds int      `json:"plan_heartbeat_seconds"`      // planner 心跳触发间隔(秒);0/省略=默认600(10min);下限=默认=600,低于自动抬到600
 	SeedFirstIntent      *bool    `json:"seed_first_intent,omitempty"` // 创建时直接下发一条种子意图(内容=描述+目标),让 worker 免等首轮 planner 直接开跑;省略/null=默认关闭,走标准先规划再执行。显式传 true 才开(CTF 常一 work 解决时可省掉开跑前的 planner 轮)。
@@ -2140,6 +2149,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.CompanyIDs = companyIDs
+	collectionIDs, err := db.NormalizeTaskCollectionIDs(req.CollectionIDs)
+	if err != nil {
+		writeErr(w, 400, fmt.Sprintf("关联资产合集无效：最多选择 %d 个有效合集", db.MaxTaskCollectionCount))
+		return
+	}
+	req.CollectionIDs = collectionIDs
 	interceptRules, err := buildTaskInterceptRules(req.InterceptRules)
 	if err != nil {
 		writeErr(w, 400, "任务级拦截规则无效："+err.Error())
@@ -2153,7 +2168,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
-		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
+		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, CollectionIDs: req.CollectionIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds,
 		CoverageEnabled: req.CoverageEnabled,
 		InterceptRules:  interceptRules,
@@ -2166,6 +2181,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, db.ErrTaskCompanyIDsInvalid) || errors.Is(err, db.ErrTaskCompanyNotFound) {
 			writeErr(w, 400, "关联企业不存在或无效")
+			return
+		}
+		if errors.Is(err, db.ErrTaskCollectionIDsInvalid) || errors.Is(err, db.ErrTaskCollectionNotFound) {
+			writeErr(w, 400, "关联资产合集不存在或无效")
 			return
 		}
 		writeErr(w, 500, err.Error())
@@ -4250,8 +4269,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"tavily_key_set":                strings.TrimSpace(tavilyKey) != "",
 		"web_search_base_url":           dsBaseURL, // DeepSeek 独立搜索 base_url；空=回退激活 LLM 配置
 		"web_search_api_key_set":        strings.TrimSpace(dsAPIKey) != "",
-		"web_search_model":              dsModel, // 兼容保留：原生搜索接口不使用模型，忽略
-		"web_search_proxy":              proxy,  // 独立出口代理(http/https/socks5)，空=直连
+		"web_search_model":              dsModel,                                                   // 兼容保留：原生搜索接口不使用模型，忽略
+		"web_search_proxy":              proxy,                                                     // 独立出口代理(http/https/socks5)，空=直连
 		"global_proxy":                  s.m.GlobalProxy(),                                         // 全局出口代理(http/https/socks5)，所有目标流量走它，空=直连
 		"artifact_max_count":            func() int { c, _ := s.m.pg.ArtifactQuota(); return c }(), // #45/#50 证据附件限额（生效值）
 		"artifact_max_bytes":            func() int64 { _, b := s.m.pg.ArtifactQuota(); return b }(),
@@ -4359,15 +4378,15 @@ func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 // off, agents get no proxy config, no traffic tools, and no proxy prompt content.
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TrafficCapture       *bool   `json:"traffic_capture"`
+		TrafficCapture       *bool     `json:"traffic_capture"`
 		PeakValleyEnabled    *bool     `json:"peak_valley_enabled"`
 		PeakStart            *string   `json:"peak_start"`
 		PeakEnd              *string   `json:"peak_end"`
 		PeakTimezone         *string   `json:"peak_timezone"`
 		PeakWindows          *[]string `json:"peak_windows"` // 多窗口 ["09:00-12:00","14:00-18:00"]，优先于 Start/End
 		AutoResumeRestart    *bool     `json:"auto_resume_on_restart"`
-		TrafficMode          *string `json:"traffic_mode"` // off/evidence/full
-		TrafficRetentionDays *int    `json:"traffic_retention_days"`
+		TrafficMode          *string   `json:"traffic_mode"` // off/evidence/full
+		TrafficRetentionDays *int      `json:"traffic_retention_days"`
 		// 证据模式短窗口与容量上限；LLM 审计留存（0=关闭）。
 		TrafficEvidenceHours *int    `json:"traffic_evidence_window_hours"`
 		TrafficEvidenceMaxGB *int    `json:"traffic_evidence_max_gb"`
@@ -4387,12 +4406,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WebSearchAPIKey  *string `json:"web_search_api_key"`  // DeepSeek 独立搜索 Key；null=不改，""=清除
 		WebSearchModel   *string `json:"web_search_model"`    // 兼容保留：原生搜索接口不使用模型，忽略
 		WebSearchProxy   *string `json:"web_search_proxy"`    // 独立出口代理(http/https/socks5)；null=不改，""=清空
-		GlobalProxy      *string `json:"global_proxy"`       // 全局出口代理(http/https/socks5)；null=不改，""=清空(直连)
-		InstallProxy     *string `json:"install_proxy"`      // 装机代理：null=不改，""=清空设置。不触发 agent 重建
-		UpdateProxy      *string `json:"update_proxy"`       // 更新专用代理；null=不改，""=清除并继承环境变量/装机/全局代理
-		UpdateMirrors    *string `json:"update_mirrors"`     // 更新镜像前缀候选（逗号/换行分隔）；null=不改，""=清空只用内置探测表
-		PythonInterp     *string `json:"python_interpreter"` // 自定义脚本工具的 python 解释器路径
-		Workers          *int    `json:"workers"`            // 并发工作 agent 数(>0)；对之后启动的任务生效
+		GlobalProxy      *string `json:"global_proxy"`        // 全局出口代理(http/https/socks5)；null=不改，""=清空(直连)
+		InstallProxy     *string `json:"install_proxy"`       // 装机代理：null=不改，""=清空设置。不触发 agent 重建
+		UpdateProxy      *string `json:"update_proxy"`        // 更新专用代理；null=不改，""=清除并继承环境变量/装机/全局代理
+		UpdateMirrors    *string `json:"update_mirrors"`      // 更新镜像前缀候选（逗号/换行分隔）；null=不改，""=清空只用内置探测表
+		PythonInterp     *string `json:"python_interpreter"`  // 自定义脚本工具的 python 解释器路径
+		Workers          *int    `json:"workers"`             // 并发工作 agent 数(>0)；对之后启动的任务生效
 		// 冷节点压缩的输出预算与墙钟上限。null=不改，<=0=恢复默认。
 		// 见 agent.Compactor.outTokens:思考型模型的思考长度随 max_tokens 预算
 		// 线性膨胀,预算给小了模型会一直想、正文一个字都吐不出来。
@@ -4427,10 +4446,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ArtifactMaxCount *int   `json:"artifact_max_count"`
 		ArtifactMaxBytes *int64 `json:"artifact_max_bytes"`
 		// 授权边界守卫与跨任务去重（v0.4.63）。
-		ScopeWriteGuard      *bool `json:"scope_write_guard"`
+		ScopeWriteGuard      *bool   `json:"scope_write_guard"`
 		ScopeAutoApprove     *string `json:"scope_auto_approve"` // off/covered/all：Agent 申请范围自动批准口径
-		ScopeInheritWrites   *bool `json:"scope_inherit_writes"`
-		NotifyCrossTaskDedup *bool `json:"notify_cross_task_dedup"`
+		ScopeInheritWrites   *bool   `json:"scope_inherit_writes"`
+		NotifyCrossTaskDedup *bool   `json:"notify_cross_task_dedup"`
 		// 纵深缺口提醒（v0.4.63）。
 		DepthNudgeEnabled *bool `json:"depth_nudge_enabled"`
 		// 自主推进（v0.4.68）：默认开关 / 停滞窗口 / deadline 延长上限 / 续杯波次。

@@ -30,26 +30,26 @@ func rawString(raw json.RawMessage) string {
 
 // ---- Task (frontend "Task") ---- created_at as RFC3339, plus a derived status.
 type TaskDTO struct {
-	ID                 string             `json:"id"`
-	ExplorationID      int64              `json:"exploration_id"`
-	Name               string             `json:"name"` // 可选任务名称;空=未命名
-	CategoryID         *int64             `json:"category_id,omitempty"`
-	CategoryName       string             `json:"category_name,omitempty"`
-	Pinned             bool               `json:"pinned"`
-	PinnedAt           string             `json:"pinned_at,omitempty"`
-	Description        string             `json:"description"`
-	Goal               string             `json:"goal"`
-	Status             string             `json:"status"` // created | running | paused | done | failed
-	CreatedAt          string             `json:"created_at"`
-	CreatedUnix        int64              `json:"created_unix"`       // created_at as unix seconds (for run-duration calc)
-	CompletedAt        string             `json:"completed_at"`       // RFC3339 finish time (done/failed); "" if unfinished
-	CompletedUnix      int64              `json:"completed_unix"`     // completed_at as unix seconds (0 if unfinished)
-	LastActivity       int64              `json:"last_activity_unix"` // unix seconds of the last activity (0 if none)
-	Paused             bool               `json:"paused"`
+	ID            string `json:"id"`
+	ExplorationID int64  `json:"exploration_id"`
+	Name          string `json:"name"` // 可选任务名称;空=未命名
+	CategoryID    *int64 `json:"category_id,omitempty"`
+	CategoryName  string `json:"category_name,omitempty"`
+	Pinned        bool   `json:"pinned"`
+	PinnedAt      string `json:"pinned_at,omitempty"`
+	Description   string `json:"description"`
+	Goal          string `json:"goal"`
+	Status        string `json:"status"` // created | running | paused | done | failed
+	CreatedAt     string `json:"created_at"`
+	CreatedUnix   int64  `json:"created_unix"`       // created_at as unix seconds (for run-duration calc)
+	CompletedAt   string `json:"completed_at"`       // RFC3339 finish time (done/failed); "" if unfinished
+	CompletedUnix int64  `json:"completed_unix"`     // completed_at as unix seconds (0 if unfinished)
+	LastActivity  int64  `json:"last_activity_unix"` // unix seconds of the last activity (0 if none)
+	Paused        bool   `json:"paused"`
 	// CreatedOnly「仅创建」：paused + 从未真正运行（first_run 为空）+ 仍是 created；
 	// FirstRunUnix 首次真正运行时刻，0 = 从未运行。
-	CreatedOnly bool  `json:"created_only"`
-	FirstRunUnix int64 `json:"first_run_unix"`
+	CreatedOnly        bool               `json:"created_only"`
+	FirstRunUnix       int64              `json:"first_run_unix"`
 	Queued             bool               `json:"queued"`
 	Tokens             TokenTotalDTO      `json:"tokens"` // whole-task token consumption
 	GoalsTotal         int                `json:"goals_total"`
@@ -65,6 +65,7 @@ type TaskDTO struct {
 	SourceTaskIDs      []string           `json:"source_task_ids"`
 	ArchiveBlockedBy   string             `json:"archive_blocked_by_task_id,omitempty"`
 	CompanyIDs         []int64            `json:"company_ids"`
+	CollectionIDs      []int64            `json:"collection_ids"`
 	CoverageEnabled    bool               `json:"coverage_enabled"` // 资产覆盖度功能开关(创建时定)
 }
 
@@ -119,26 +120,26 @@ func taskDTO(t *Task, status string) TaskDTO {
 	}
 	profileIDs := append(make([]int64, 0, len(llmState.ProfileIDs)), llmState.ProfileIDs...)
 	return TaskDTO{
-		ID:                 t.ID,
-		ExplorationID:      t.ExpID,
-		Name:               lifecycle.Name,
-		CategoryID:         lifecycle.CategoryID,
-		CategoryName:       lifecycle.CategoryName,
-		Pinned:             lifecycle.PinnedAt > 0,
-		PinnedAt:           completedRFC(lifecycle.PinnedAt),
-		Description:        t.Description,
-		Goal:               t.Goal,
-		Status:             status,
-		CreatedAt:          rfc3339(time.Unix(t.CreatedAt, 0)),
-		CreatedUnix:        t.CreatedAt,
-		CompletedAt:        completedRFC(lifecycle.CompletedAt),
-		CompletedUnix:      lifecycle.CompletedAt,
-		Paused:             lifecycle.Paused,
+		ID:            t.ID,
+		ExplorationID: t.ExpID,
+		Name:          lifecycle.Name,
+		CategoryID:    lifecycle.CategoryID,
+		CategoryName:  lifecycle.CategoryName,
+		Pinned:        lifecycle.PinnedAt > 0,
+		PinnedAt:      completedRFC(lifecycle.PinnedAt),
+		Description:   t.Description,
+		Goal:          t.Goal,
+		Status:        status,
+		CreatedAt:     rfc3339(time.Unix(t.CreatedAt, 0)),
+		CreatedUnix:   t.CreatedAt,
+		CompletedAt:   completedRFC(lifecycle.CompletedAt),
+		CompletedUnix: lifecycle.CompletedAt,
+		Paused:        lifecycle.Paused,
 		// CreatedOnly 标记「仅创建」：以暂停态落库、且从未真正运行过。前端据此显示
 		// 「仅创建」而不是「已暂停」（两者 DB 上都是 paused=true）。
-		CreatedOnly:  createdOnly,
-		FirstRunUnix: lifecycle.FirstRunAt,
-		Queued:       lifecycle.Queued,
+		CreatedOnly:        createdOnly,
+		FirstRunUnix:       lifecycle.FirstRunAt,
+		Queued:             lifecycle.Queued,
 		LLMProfileID:       llmState.ProfileID,
 		LLMProfileIDs:      profileIDs,
 		ActiveLLMProfileID: llmState.ActiveID,
@@ -146,6 +147,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		LLMFailoverReason:  llmState.FailoverReason,
 		SourceTaskIDs:      sourceIDs,
 		CompanyIDs:         lifecycle.CompanyIDs,
+		CollectionIDs:      lifecycle.CollectionIDs,
 		CoverageEnabled:    t.CoverageEnabled,
 	}
 }

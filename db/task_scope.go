@@ -286,19 +286,21 @@ func (s *AssetStore) scopeCandidateCovered(cov scopeCoverage, cand TaskScope) (b
 	return false, ""
 }
 
-
 type TaskScope struct {
 	ID        int64  `json:"id"`
 	TaskID    int64  `json:"task_id"`
-	Kind      string `json:"kind"` // company|root_domain|subdomain|ip|cidr|icp|keyword
+	Kind      string `json:"kind"` // company|root_domain|subdomain|ip|cidr|icp|keyword|collection
 	CompanyID *int64 `json:"company_id,omitempty"`
 	// CompanyName is resolved for kind=company so callers can label a scope row
 	// without a second lookup. Empty when the row is not a company reference.
 	CompanyName string `json:"company_name,omitempty"`
-	Domain      string `json:"domain,omitempty"`
-	Net         string `json:"net,omitempty"`
-	Value       string `json:"value,omitempty"`
-	Source      string `json:"source"`
+	// CollectionID / CollectionName are resolved for kind=collection（资产合集）。
+	CollectionID   *int64 `json:"collection_id,omitempty"`
+	CollectionName string `json:"collection_name,omitempty"`
+	Domain         string `json:"domain,omitempty"`
+	Net            string `json:"net,omitempty"`
+	Value          string `json:"value,omitempty"`
+	Source         string `json:"source"`
 	// State 是 S1 审批状态：approved 才进入授权白名单；pending 等待运营者；
 	// coverage 只用于覆盖统计；rejected 不再放行。
 	State  string `json:"state"`
@@ -722,19 +724,23 @@ WHERE id=$1 AND state='pending'`
 
 func (s *AssetStore) getTaskScopeByID(taskID, scopeID int64) (TaskScope, error) {
 	var t TaskScope
-	var cid int64
+	var cid, collID int64
 	err := s.db.QueryRow(`
-SELECT ts.id, ts.task_id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.domain,''),
+SELECT ts.id, ts.task_id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.collection_id,0), COALESCE(col.name,''), COALESCE(ts.domain,''),
        COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, ts.state, COALESCE(ts.reason,'')
 FROM task_scope ts
 LEFT JOIN companies c ON c.id=ts.company_id
+LEFT JOIN asset_collections col ON col.id=ts.collection_id
 WHERE ts.task_id=$1 AND ts.id=$2`, taskID, scopeID).
-		Scan(&t.ID, &t.TaskID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.State, &t.Reason)
+		Scan(&t.ID, &t.TaskID, &t.Kind, &cid, &t.CompanyName, &collID, &t.CollectionName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.State, &t.Reason)
 	if err != nil {
 		return TaskScope{}, err
 	}
 	if cid > 0 {
 		t.CompanyID = &cid
+	}
+	if collID > 0 {
+		t.CollectionID = &collID
 	}
 	return t, nil
 }
@@ -753,10 +759,11 @@ func (s *AssetStore) DeleteTaskScope(taskID, scopeID int64) (bool, error) {
 // ListTaskScope returns all scope rows for a task.
 func (s *AssetStore) ListTaskScope(taskID int64) ([]TaskScope, error) {
 	rows, err := s.db.Query(`
-SELECT ts.id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.domain,''),
+SELECT ts.id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.collection_id,0), COALESCE(col.name,''), COALESCE(ts.domain,''),
        COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, ts.state, COALESCE(ts.reason,'')
 FROM task_scope ts
 LEFT JOIN companies c ON c.id=ts.company_id
+LEFT JOIN asset_collections col ON col.id=ts.collection_id
 WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
 	if err != nil {
 		return nil, err
@@ -765,13 +772,16 @@ WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
 	out := []TaskScope{}
 	for rows.Next() {
 		var t TaskScope
-		var cid int64
-		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.State, &t.Reason); err != nil {
+		var cid, collID int64
+		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &collID, &t.CollectionName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.State, &t.Reason); err != nil {
 			return nil, err
 		}
 		t.TaskID = taskID
 		if cid > 0 {
 			t.CompanyID = &cid
+		}
+		if collID > 0 {
+			t.CollectionID = &collID
 		}
 		out = append(out, t)
 	}
@@ -835,6 +845,7 @@ target AS (
          lower(regexp_replace(COALESCE(a.icp,''), '[[:space:]]+', '', 'g')) = ts.value
          OR lower(regexp_replace(COALESCE(a.app_icp,''), '[[:space:]]+', '', 'g')) = ts.value
        ))
+    OR (ts.kind='collection' AND a.id IN (SELECT asset_id FROM asset_collection_members WHERE collection_id = ts.collection_id))
   )
 ),
 tested AS (
@@ -1175,6 +1186,7 @@ WITH target AS (
        (ts.kind='root_domain' AND a.root_domain = ts.domain)
     OR (ts.kind='subdomain'   AND a.domain = ts.domain)
     OR (ts.kind IN ('ip','cidr') AND ts.net >>= try_inet(a.ip))
+    OR (ts.kind='collection' AND a.id IN (SELECT asset_id FROM asset_collection_members WHERE collection_id = ts.collection_id))
   )
   JOIN tasks t ON t.id=ts.task_id
   WHERE ts.task_id=$1 AND ts.kind<>'company' AND ts.state IN ('approved','coverage')
@@ -1525,6 +1537,20 @@ func (s *AssetStore) ScopeAllowsHost(taskID int64, host string) (allowed bool, h
 				qerr := s.db.QueryRow(`SELECT COUNT(*) FROM assets
 WHERE company_id=$1 AND (lower(domain)=$2 OR ip=$2 OR lower(root_domain)=$2 OR $2 LIKE '%.'||lower(root_domain))`,
 					*r.CompanyID, host).Scan(&hit)
+				if qerr != nil {
+					return true, true, qerr
+				}
+				if hit > 0 {
+					return true, true, nil
+				}
+			}
+		case "collection":
+			if r.CollectionID != nil {
+				var hit int
+				qerr := s.db.QueryRow(`SELECT COUNT(*) FROM asset_collection_members m
+JOIN assets a ON a.id = m.asset_id
+WHERE m.collection_id=$1 AND (lower(a.domain)=$2 OR a.ip=$2 OR lower(a.root_domain)=$2 OR $2 LIKE '%.'||lower(a.root_domain))`,
+					*r.CollectionID, host).Scan(&hit)
 				if qerr != nil {
 					return true, true, qerr
 				}
