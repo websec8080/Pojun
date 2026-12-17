@@ -13,7 +13,8 @@ import (
 // 挂上了 dkfvtg 的资产——授权边界从头到尾都是软约束。
 //
 // 这组查询把「资产对某任务是什么关系」变成确定性答案，供写回闸门使用：
-//   own    —— 匹配本任务自己的 task_scope，或资产本就由本任务发现/登记（task_ids 包含本任务）
+//   own    —— 匹配本任务自己的 task_scope，或资产本就由本任务发现/登记（task_ids 包含本任务），
+//             或在本任务隔离区（本任务探测登记的范围外资产）
 //   source —— 只匹配来源/继承任务（task_relations）的 scope，或只被来源任务登记
 //   foreign—— 两边都不沾（完全越界）
 //
@@ -60,6 +61,16 @@ source_scope_assets AS (
   WHERE relation.task_id=$1
 )`
 
+// taskQuarantineAssetsCTE 是本任务隔离区资产：本任务探测到但范围外、被登记为全局
+// 并写进隔离区的资产。它们不算任务范围，但写回时应视为 own（任务自己发现/登记的
+// 资产），否则探测跳板（同 IP 旁站、上游 IDC 机器）后写结果会被误判 foreign 卡死。
+const taskQuarantineAssetsCTE = `
+task_quarantine_assets AS (
+  SELECT DISTINCT asset_id AS id
+  FROM task_asset_quarantine
+  WHERE task_id=$1
+)`
+
 // AssetScopeClass 是单个资产对某任务的归属分类。
 type AssetScopeClass string
 
@@ -82,10 +93,11 @@ func (s *AssetStore) ClassifyAssetsForTask(taskID int64, ids []int64) (own, sour
 		ph[i] = fmt.Sprintf("$%d", i+2)
 		args = append(args, id)
 	}
-	q := `WITH ` + ownScopeTargetCTE + `, ` + sourceScopeTargetCTE + `
+	q := `WITH ` + ownScopeTargetCTE + `, ` + sourceScopeTargetCTE + `, ` + taskQuarantineAssetsCTE + `
 SELECT id,
   CASE
-    WHEN id IN (SELECT id FROM own_scope_assets) OR $1::bigint = ANY(task_ids) THEN 'own'
+    WHEN id IN (SELECT id FROM own_scope_assets) OR $1::bigint = ANY(task_ids)
+      OR id IN (SELECT id FROM task_quarantine_assets) THEN 'own'
     WHEN id IN (SELECT id FROM source_scope_assets)
       OR EXISTS (SELECT 1
                  FROM unnest(task_ids) u
@@ -120,9 +132,10 @@ FROM assets WHERE id IN (` + strings.Join(ph, ",") + `)`
 }
 
 // FindForeignAssetForTask 在「插入/认领资产」前用身份字段（域名/IP/URL 前缀）反查：
-// 是否存在一个【不属于本任务】（task_ids 不含本任务）且【不在本任务自有 scope】的既有资产。
-// 命中说明这次插入会把别人的资产悄悄认领进本任务（客户环境串资产的第④层漏洞），
-// 返回该资产的 id 与归属任务 ids；未命中返回 nil。
+// 是否存在一个【不属于本任务】（task_ids 不含本任务）、【不在本任务自有 scope】且
+// 【不在本任务隔离区】的既有资产。命中说明这次插入会把别人的资产悄悄认领进本任务
+// （客户环境串资产的第④层漏洞），返回该资产的 id 与归属任务 ids；未命中返回 nil。
+// 本任务自己隔离过的资产不算 foreign——那是任务自己的发现，允许重复插入/更新。
 func (s *AssetStore) FindForeignAssetForTask(taskID int64, domains, ips, urls []string) (id int64, ownerTasks string, err error) {
 	if len(domains) == 0 && len(ips) == 0 && len(urls) == 0 {
 		return 0, "", nil
@@ -136,11 +149,12 @@ func (s *AssetStore) FindForeignAssetForTask(taskID int64, domains, ips, urls []
 	if len(urls) > 16 {
 		urls = urls[:16]
 	}
-	q := `WITH ` + ownScopeTargetCTE + `
+	q := `WITH ` + ownScopeTargetCTE + `, ` + taskQuarantineAssetsCTE + `
 SELECT a.id, COALESCE(array_to_string(a.task_ids, ','), '')
 FROM assets a
 WHERE NOT ($1::bigint = ANY(a.task_ids))
   AND a.id NOT IN (SELECT id FROM own_scope_assets)
+  AND a.id NOT IN (SELECT id FROM task_quarantine_assets)
   AND (
         COALESCE(a.domain,'') = ANY($2::text[])
      OR COALESCE(a.root_domain,'') = ANY($2::text[])
