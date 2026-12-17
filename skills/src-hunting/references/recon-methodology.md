@@ -4,7 +4,7 @@
 >
 > **全量 nuclei 不当进度。** nuclei 只在需要已知 CVE / 暴露面（actuator、swagger、已知中间件）时辅助；禁止把「全量模板扫一遍」当本站矩阵。
 >
-> 调搜用 MCP `fofa`（`fofa__get_alerts`），不要自己 curl。Key 在 `~/.grok/config.toml` `[mcp_servers.fofa.env]`：主号 → backup → backup2，`fofa.py` 遇 429/820041 自动切。限流闸认 `dig-scope` §2.1.4。**禁止**把 email / key 写进本文件或对话。
+> 调搜用 MCP `fofa`（`mcp__fofa__get_alerts`，社区通道优先 `mcp__fofa__get_alerts_onefox`），不要自己 curl。限流闸认 `dig-scope` §2.1.4。**禁止**把 email / key 写进本文件或对话。
 
 ### FOFA 最短语法（备忘，不是开场）
 
@@ -24,7 +24,7 @@ status_code="200"
 组合 && ；排除 !=
 ```
 
-Quake / 凤鸟只补**当前种子**缺口，不当开场必跑。语法对照与 ROI 过滤见下文各节；过滤仍服从 `dig-scope` 去废 / 去非存活 / 股权闸。
+Quake（`mcp__quake__quake_service_data` / `mcp__quake__compound_expand`+`mcp__quake__compound_expand_result`）/ 凤鸟只补**当前种子**缺口，不当开场必跑。语法对照与 ROI 过滤见下文各节；过滤仍服从 `dig-scope` 去废 / 去非存活 / 股权闸。
 
 # Recon and Methodology
 

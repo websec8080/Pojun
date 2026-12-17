@@ -30,7 +30,7 @@ tags:
 
 | 场景 | 用平台能力 |
 |---|---|
-| 资产测绘（同源站群/同 C 段/同证书） | MCP「FOFA 资产测绘」；`get_alerts_onefox` 优先 |
+| 资产测绘（同源站群/同 C 段/同证书） | FOFA MCP：`mcp__fofa__get_alerts` / `mcp__fofa__get_alerts_onefox`（优先）；Quake MCP：`mcp__quake__quake_service_data` / `mcp__quake__compound_expand` 补缺口 |
 | 批量探活与指纹 | `http_probe`（一次往返拿整批摘要） |
 | 事实/结论落库 | `record_fact`（关键请求/响应行一起写，负结果也写） |
 | 漏洞上报 | `report_finding`（critical/high 必须附机械验证凭据） |
