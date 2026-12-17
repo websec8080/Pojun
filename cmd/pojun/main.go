@@ -94,6 +94,12 @@ func main() {
 }
 
 func run() int {
+	// The binary doubles as a privilege-drop shim (Bash symlink, MCP exec-drop) and
+	// the isolation self-test probe. Those invocations carry no normal flags, so
+	// they must be recognised before flag.Parse touches os.Args. For an ordinary
+	// start this returns immediately.
+	server.RunExecShimIfRequested(os.Args)
+
 	var (
 		addr    = flag.String("addr", defaultListenAddr, "HTTP listen address (default loopback; use 0.0.0.0:8787 to expose)")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
@@ -101,6 +107,8 @@ func run() int {
 		// -tls 是恢复用逃生阀：override 本次进程的证书模式但不写库。
 		// 反代/容器升级后被 301 打断且进不了设置页时，用 -tls=off 临时恢复明文。
 		tlsMode = flag.String("tls", "auto", "certificate mode override for this run: auto|off|selfsigned|import|acme (auto = persisted settings)")
+		// 隔离自检失败时的开发逃生阀（默认 fail-closed 拒绝启动）。
+		noIsolation = flag.Bool(server.DevNoIsolationFlag, false, "start degraded even if the agent-isolation self-test fails (development only)")
 	)
 	flag.Parse()
 
@@ -147,6 +155,13 @@ func run() int {
 		log.Printf("[config] 配置文件: %s", cfgPath)
 	} else {
 		log.Printf("[config] 配置文件: %s (不存在 — 将仅尝试环境变量 POJUN_PG_DSN)", cfgPath)
+	}
+
+	// 进程内隔离层（execpriv / isolation）：解析执行者身份 → 准备降权运行时
+	// （home/工作区共享/Bash shim）→ 启动自检 → 决定 fail-closed 或降级。必须
+	// 在 NewManager 之前完成，任何 agent 进程启动前隔离已就位。
+	if err := setupIsolation(*dataDir, cfgPath, *noIsolation); err != nil {
+		log.Fatalf("isolation setup: %v", err)
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -278,6 +293,39 @@ func run() int {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	return code
+}
+
+// setupIsolation resolves the executor identity, prepares the privilege-drop
+// runtime (home, workspace sharing, Bash shim) and runs the fail-closed isolation
+// self-test before the stores open. The outcome is recorded for /api/health.
+func setupIsolation(dataDir, cfgPath string, noIsolation bool) error {
+	uid, gid, explicit := config.ExecIdentity()
+	priv, err := server.ResolveExecPrivilege(uid, gid, explicit)
+	if err != nil {
+		return err
+	}
+	if err := server.SetupExecPrivilege(&priv, dataDir); err != nil {
+		return err
+	}
+	// 让 agent 侧创建 run/session 工作目录时以执行者身份建立（setgid+chown），
+	// 保证降权后的 bash 能写自己的工作目录。禁用降权时 gid=0，保持原 root 属主。
+	agent.SetExecIdentity(int(priv.UID), int(priv.GID))
+
+	dsn, _, _ := config.PostgresDSN() // 空 DSN → 自检跳过无密码 DB 探测
+	targets := server.IsolationTargets{
+		DataDir:    dataDir,
+		KeyDir:     config.BaseDir(),
+		ConfigPath: cfgPath,
+		DSN:        dsn,
+	}
+	selfTest := server.IsolationSelfTest(priv, targets)
+	allowUnisolated := config.AllowUnisolated() || noIsolation
+	iso, err := server.EnforceIsolation(runtime.GOOS, priv, selfTest, allowUnisolated)
+	if err != nil {
+		return err
+	}
+	server.IsolationState = iso
+	return nil
 }
 
 // tlsRedirectHosts 收集允许 301 跳转的主机名：ACME 标识、自签额外 SAN 与当前

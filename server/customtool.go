@@ -20,6 +20,8 @@ import (
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/chu0119/pojun/db"
+	"github.com/chu0119/pojun/execpriv"
+	"github.com/chu0119/pojun/opsec"
 )
 
 // 本文件实现自定义工具执行器(docs/自定义工具设计.md)。system=false 的 tools 行按
@@ -392,17 +394,21 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 		return "", err
 	}
 	f.Close()
+	// CreateTemp 落盘 0600（root 属主）；降权后的解释器要能读它，放开组/其它读。
+	_ = os.Chmod(tmp, 0o644)
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c := exec.CommandContext(runCtx, interp, tmp)
 	c.Dir = workDir
-	c.Env = append(os.Environ(), sessionEnv...) // 会话代理 env
-	for k, v := range params {                  // 标量参数镜像成 TOOL_<NAME>
+	// 剥掉服务端自身敏感环境变量（DB DSN/密钥），再叠加会话代理 env 与 TOOL_* 镜像。
+	c.Env = append(opsec.ScrubCredentials(os.Environ()), sessionEnv...)
+	for k, v := range params { // 标量参数镜像成 TOOL_<NAME>
 		if sv, ok := scalarStr(v); ok {
 			c.Env = append(c.Env, "TOOL_"+strings.ToUpper(k)+"="+sv)
 		}
 	}
+	execpriv.ApplyCredential(c)
 	pj, _ := json.Marshal(params)
 	c.Stdin = bytes.NewReader(pj) // 参数 JSON 走 stdin
 	out, err := c.CombinedOutput()

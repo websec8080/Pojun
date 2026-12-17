@@ -409,14 +409,17 @@ func workerArtifactSpec(runDir string) string {
 // <base>/tasks/<taskID> for planner/main; <base>/tasks/<taskID>/i<intentID> for a
 // worker (intentID<=0 → task dir only). The "tasks/" segment groups per-task dirs
 // symmetrically with the chat agent's "sessions/<sessionID>". Best-effort mkdir — on
-// failure, writes fail the same way an unwritable CWD would.
+// failure, writes fail the same way an unwritable CWD would. When the executor
+// identity is set, both the task dir and the leaf are created for that identity.
 func ensureRunDir(base string, taskID, intentID int64) string {
-	dir := filepath.Join(base, "tasks", strconv.FormatInt(taskID, 10))
+	taskDir := filepath.Join(base, "tasks", strconv.FormatInt(taskID, 10))
+	makeWritableDir(taskDir)
 	if intentID > 0 {
-		dir = filepath.Join(dir, "i"+strconv.FormatInt(intentID, 10))
+		leaf := filepath.Join(taskDir, "i"+strconv.FormatInt(intentID, 10))
+		makeWritableDir(leaf)
+		return leaf
 	}
-	_ = os.MkdirAll(dir, 0o755)
-	return dir
+	return taskDir
 }
 
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.

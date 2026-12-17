@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
 	"time"
 
 	"github.com/Autumn-27/norma/agentcore"
@@ -51,7 +50,7 @@ func (c *ChatAgent) ChatInTask(ctx context.Context, agentKey string, spec TaskCh
 	if spec.WorkDir == "" {
 		spec.WorkDir = c.workDir
 	}
-	_ = os.MkdirAll(spec.WorkDir, 0o755)
+	makeWritableDir(spec.WorkDir)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, spec.WorkDir)
 
 	tsx := NewToolSet(spec.Store, "human")

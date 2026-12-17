@@ -41,12 +41,27 @@ type OASTConfig struct {
 	Zone string `json:"zone"`
 }
 
+// Security 是进程内隔离层（execpriv / isolation / killswitch / envseal）的
+// 文件级配置段。exec_uid / exec_gid 决定 agent 子进程降权到的身份；AllowUnisolated
+// 决定隔离自检失败时是否降级而非拒绝启动。
+type Security struct {
+	// ExecUID / ExecGID 是 agent 子进程（Bash/交互 shell/自定义工具/stdio MCP）
+	// 降权到的 uid/gid。缺省为 10001；显式设为 0 或负数表示禁用降权（子进程以
+	// 服务端身份运行，即隔离前的行为）。用指针区分「未配置」与「显式 0」。
+	ExecUID *int `json:"exec_uid"`
+	ExecGID *int `json:"exec_gid"`
+	// AllowUnisolated 为 true 时，无法施加降权（非 root / 非 Linux）或自检失败
+	// 不会拒绝启动，而是降级运行并在 /api/health 上报 degraded。默认 false（fail-closed）。
+	AllowUnisolated bool `json:"allow_unisolated"`
+}
+
 // Config is the on-disk config file shape.
 type Config struct {
 	Database Database   `json:"database"`
 	SkillDir string     `json:"skill_dir"`
 	OAST     OASTConfig `json:"oast"`
 	Egress   Egress     `json:"egress"`
+	Security Security   `json:"security"`
 	// UI 是首装语言选择的落地段（v0.4.138）：install.sh --lang 写入，
 	// server 启动时若 settings 表无 ui_locale 则播种一次。升级不覆盖。
 	UI struct {
@@ -213,6 +228,53 @@ func PostgresDSN() (dsn, source string, err error) {
 		return db.buildDSN(), "配置文件 " + Path() + " (database 字段)", nil
 	}
 	return "", "", fmt.Errorf("未找到数据库配置：环境变量 POJUN_PG_DSN 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
+}
+
+// DefaultExecUID / DefaultExecGID 是 agent 子进程默认降权到的身份（数字 uid，
+// 非系统账户，内核接受任意未特权 uid）。未配置时启用；显式置 0/负数禁用。
+const (
+	DefaultExecUID = 10001
+	DefaultExecGID = 10001
+)
+
+// ExecIdentity resolves the executor uid/gid with precedence:
+//
+//	env POJUN_EXEC_UID / POJUN_EXEC_GID  >  config security.exec_uid/exec_gid  >  default 10001
+//
+// A non-positive resolved uid disables the drop. explicit reports whether the
+// operator set a value (rather than the built-in default), which the server uses
+// for its fail-closed decision when the drop cannot be applied on the host.
+func ExecIdentity() (uid, gid int, explicit bool) {
+	uid, gid = DefaultExecUID, DefaultExecGID
+	sec := Load().Security
+	if sec.ExecUID != nil {
+		uid, explicit = *sec.ExecUID, true
+	}
+	if sec.ExecGID != nil {
+		gid, explicit = *sec.ExecGID, true
+	}
+	if v, ok := os.LookupEnv("POJUN_EXEC_UID"); ok && strings.TrimSpace(v) != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			uid, explicit = n, true
+		}
+	}
+	if v, ok := os.LookupEnv("POJUN_EXEC_GID"); ok && strings.TrimSpace(v) != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			gid, explicit = n, true
+		}
+	}
+	return uid, gid, explicit
+}
+
+// AllowUnisolated reports whether an isolation self-test failure should degrade
+// instead of stopping the start. Combined from the config file and the env var
+// POJUN_ALLOW_UNISOLATED=1 (and the -dev-insecure-no-isolation flag at the call
+// site). Default false.
+func AllowUnisolated() bool {
+	if Load().Security.AllowUnisolated {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("POJUN_ALLOW_UNISOLATED")) == "1"
 }
 
 func (d Database) buildDSN() string {

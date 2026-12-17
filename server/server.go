@@ -1499,7 +1499,11 @@ func (s *Server) Handler() http.Handler {
 // 公网部署时 service 名与精确版本号是最容易被测绘引擎（FOFA/shodan 类）
 // 当作 body 指纹的内容。版本查询走鉴权的 /api/version。
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": true, "status": "ok"})
+	iso := IsolationState
+	if iso.Mode == "" {
+		iso = IsolationStatus{Mode: IsolationDegraded}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "status": "ok", "isolation": iso})
 }
 
 // version 是鉴权的版本查询（更新卡轮询换装完成用）。web_build 是内嵌前端的
@@ -1736,8 +1740,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if req.Action != "pause" && req.Action != "resume" {
-		writeErr(w, 400, "action must be pause|resume")
+	if req.Action != "pause" && req.Action != "resume" && req.Action != "kill" {
+		writeErr(w, 400, "action must be pause|resume|kill")
 		return
 	}
 	result, err := s.applyTaskControl(t, req.Action)

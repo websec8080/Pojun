@@ -16,6 +16,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/chu0119/pojun/agent"
 	"github.com/chu0119/pojun/db"
+	"github.com/chu0119/pojun/execpriv"
 	"github.com/chu0119/pojun/mcphttp"
 )
 
@@ -43,7 +44,14 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 		if _, err := exec.LookPath(m.Command); err != nil {
 			return nil, fmt.Errorf("命令 %q 不在 PATH 里（%v）：装上它，或在「MCP」页把该服务器停用", m.Command, err)
 		}
-		return mcp.NewStdioClient(ctx, m.Name, m.Command, jsonStrMap(m.Env), jsonStrSlice(m.Args)...)
+		// stdio MCP 由 norma 以 exec.Command 直接拉起、无凭据注入，因此包一层
+		// exec-drop shim：MCP 服务器以执行者身份运行，并在 shim 内剥掉服务端自身
+		// 的 DB/密钥环境变量（用户为 MCP 配置的 env/token 原样透传）。
+		command, args, err := execDropCommand(execpriv.Current(), m.Command, jsonStrSlice(m.Args))
+		if err != nil {
+			return nil, err
+		}
+		return mcp.NewStdioClient(ctx, m.Name, command, jsonStrMap(m.Env), args...)
 	case "http":
 		if m.URL == "" {
 			return nil, fmt.Errorf("http 传输缺少 URL")

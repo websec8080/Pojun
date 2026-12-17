@@ -147,10 +147,41 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		}
 		out.Queued = queued
 		out.Status = map[bool]string{true: "queued", false: "running"}[queued]
+	case "kill":
+		s.concMu.Lock()
+		defer s.concMu.Unlock()
+		current, exists := s.m.Task(t.ID)
+		if !exists || current != t || s.engine.IsDeleting(t.ID) {
+			return out, fmt.Errorf("任务正在删除，无法控制")
+		}
+		if !s.engine.beginTaskOperation(t.ID) {
+			return out, fmt.Errorf("任务正在删除，无法控制")
+		}
+		defer s.engine.decInflight(t.ID)
+		lifecycle := t.lifecycleSnapshot()
+		if isTerminalStatus(lifecycle.Status) {
+			return out, fmt.Errorf("终态任务不能执行急停")
+		}
+		// 急停（hard-kill）：取消 planner/worker 执行与主 Agent 会话，收掉后台作业进程，
+		// 落终态 timeout（未完成·已停止）。与暂停不同，急停不可恢复（可经复跑重新启动）。
+		s.engine.cancelExec(t.ID, agent.AbortTaskKilled)
+		s.cancelTaskChat(t.ID, agent.AbortChatKilled)
+		if n := agent.KillJobsForTaskDir(filepath.Join(s.dataDir, "tasks", t.ID)); n > 0 {
+			log.Printf("[task] #%s 急停时清理后台作业 %d 个", t.ID, n)
+		}
+		won, err := s.m.SetTaskStatusGuarded(t.ID, "timeout")
+		if err != nil {
+			return out, err
+		}
+		if !won {
+			log.Printf("[task] #%s 急停时已是终态，保留原状态", t.ID)
+		}
+		out.Status = "timeout"
+		go s.reconcileConcurrency()
 	default:
-		return out, fmt.Errorf("action must be pause|resume")
+		return out, fmt.Errorf("action must be pause|resume|kill")
 	}
-	log.Printf("[task] #%s %s", t.ID, map[string]string{"pause": "已暂停", "resume": "已继续"}[action])
+	log.Printf("[task] #%s %s", t.ID, map[string]string{"pause": "已暂停", "resume": "已继续", "kill": "已急停"}[action])
 	return out, nil
 }
 
@@ -264,8 +295,8 @@ func (s *Server) controlTasksBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	if req.Action != "pause" && req.Action != "resume" {
-		writeErr(w, 400, "action must be pause|resume")
+	if req.Action != "pause" && req.Action != "resume" && req.Action != "kill" {
+		writeErr(w, 400, "action must be pause|resume|kill")
 		return
 	}
 	taskIDs := normalizeBatchTaskIDs(req.TaskIDs)

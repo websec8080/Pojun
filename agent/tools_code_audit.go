@@ -46,6 +46,7 @@ import (
 	"time"
 
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/chu0119/pojun/execpriv"
 	"github.com/chu0119/pojun/hosttools"
 )
 
@@ -969,6 +970,7 @@ func (t *ToolSet) sastScan() actool.CoreTool {
 			}
 			cmd := exec.CommandContext(runCtx, bin, args...)
 			cmd.SysProcAttr = jobSysProcAttr() // 自成进程组：超时能杀掉 semgrep-core 子进程
+			execpriv.ApplyCredential(cmd)     // 降权到执行者身份（保留进程组属性）
 			stdout := &capBuffer{max: codeAuditMaxSastBytes}
 			stderr := &capBuffer{max: 64 << 10}
 			cmd.Stdout, cmd.Stderr = stdout, stderr

@@ -33,6 +33,8 @@ var (
 		"编排 Agent 调用了 pause_task 工具暂停本任务。本次 Planner/Worker 运行被主动取消；运行中的意图会退回 frontier(open)，恢复后重新执行")
 	AbortTaskDeleted = cause("task_deleted", "任务被删除",
 		"任务正在删除（DELETE /api/tasks/{id}），删除屏障已取消该任务正在运行的 Planner、Worker 和主 Agent；本次运行结果不会再被使用")
+	AbortTaskKilled = cause("task_killed", "用户急停了任务",
+		"用户通过任务控制接口（POST /api/tasks/{id}/control，action=kill）急停了任务。本次 Planner/Worker 运行被主动取消，后台作业进程被收掉，任务落为终态（未完成·已停止）；已写入的事实、资产、漏洞与证据全部保留")
 	// AbortPausedEgressUnreachable 是平台侧「目标连续不可达」熔断（v0.4.137 下放）：
 	// 近窗口内全部目标请求都在连接阶段失败、没有任何成功请求时自动暂停，避免继续烧 token。
 	AbortPausedEgressUnreachable = cause("paused_egress_unreachable", "目标连续不可达，平台自动暂停",
@@ -63,6 +65,8 @@ var (
 		"用户点击了停止，主动中止本轮主 Agent 或会话 Agent 运行。已经产生的活动记录会保留，可以继续发送下一条消息")
 	AbortChatPausedWithTask = cause("chat_paused_with_task", "任务暂停并中止了主 Agent 对话",
 		"用户暂停任务时，正在运行的主 Agent 对话也被同步取消。已经产生的活动记录会保留；恢复任务后不会自动重放本轮消息")
+	AbortChatKilled = cause("chat_killed", "任务急停并中止了主 Agent 对话",
+		"用户急停任务时，正在运行的主 Agent 对话也被同步取消。已经产生的活动记录会保留；任务已落终态，不会重放本轮消息")
 	AbortChatTurnFinished = cause("chat_turn_finished", "本轮对话已正常结束并释放 context",
 		"本轮对话已正常结束，服务端正在释放该轮 context 资源。这不是运行中断；若它出现在中断消息中，说明取消与收场事件发生了竞态")
 
