@@ -264,7 +264,8 @@ func runDropShim(args []string) {
 // enterExecutor drops to uid and gid. PR_SET_NO_NEW_PRIVS is set first (Linux
 // only; it is the thread-local hardening against setuid re-escalation), then
 // HOME and XDG_CACHE_HOME move to the executor's home, then the identity is
-// switched for good.
+// switched for good, then the write-only Landlock policy is applied (Linux
+// only, keyed on the working directory).
 func enterExecutor(uid, gid int) error {
 	if err := execpriv.SetNoNewPrivileges(); err != nil && runtime.GOOS == "linux" {
 		return fmt.Errorf("no_new_privs must be set before the executor identity is applied: %w", err)
@@ -277,7 +278,11 @@ func enterExecutor(uid, gid int) error {
 			return err
 		}
 	}
-	return execpriv.DropTo(uid, gid)
+	if err := execpriv.DropTo(uid, gid); err != nil {
+		return err
+	}
+	confineWrites()
+	return nil
 }
 
 func execIDsFromEnv() (int, int, error) {

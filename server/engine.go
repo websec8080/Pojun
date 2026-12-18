@@ -331,7 +331,7 @@ func runTaskRoutine(rt *taskRuntime, fn func(context.Context)) {
 func (e *Engine) StopTask(taskID string) {
 	// 删除/停止后作业不应继续打目标（作业进程跨 run 存活，必须显式收掉）。
 	if e.m != nil {
-		if n := agent.KillJobsForTaskDir(filepath.Join(e.m.dir, "tasks", taskID)); n > 0 {
+		if n := agent.KillTaskTree(filepath.Join(e.m.dir, "tasks", taskID)); n > 0 {
 			log.Printf("[engine] task %s 停止时清理后台作业 %d 个", taskID, n)
 		}
 	}
@@ -1346,7 +1346,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				} else if won {
 					// 落 done 也是终态：后台作业（job_start 起的长扫描）不该在授权窗口
 					// 外继续打目标。goalless 分支不走 settleTaskWithReason，必须单独清理。
-					if n := agent.KillJobsForTaskDir(filepath.Join(e.m.dir, "tasks", t.ID)); n > 0 {
+					if n := agent.KillTaskTree(filepath.Join(e.m.dir, "tasks", t.ID)); n > 0 {
 						log.Printf("[goalless] task %s 落 done 时清理后台作业 %d 个", t.ID, n)
 					}
 					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",

@@ -356,7 +356,7 @@ func (e *Engine) settleTaskWithReason(ctx context.Context, t *Task, reason, deta
 	case won:
 		log.Printf("[settle] task %s 收尾完成,终态=%s（%s）", t.ID, status, label)
 		// 任务到终态后后台作业不应继续打目标（授权窗口结束）。
-		if n := agent.KillJobsForTaskDir(filepath.Join(e.m.dir, "tasks", t.ID)); n > 0 {
+		if n := agent.KillTaskTree(filepath.Join(e.m.dir, "tasks", t.ID)); n > 0 {
 			log.Printf("[settle] task %s 收尾时清理后台作业 %d 个", t.ID, n)
 		}
 		e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",

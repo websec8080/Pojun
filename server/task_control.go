@@ -136,7 +136,7 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		s.cancelTaskChat(t.ID, agent.AbortChatPausedWithTask)
 		out.Paused, out.Status = true, "paused"
 		// 暂停 = 停止执行：后台作业（扫描/爆破）也必须停，否则继续打目标。
-		if n := agent.KillJobsForTaskDir(filepath.Join(s.dataDir, "tasks", t.ID)); n > 0 {
+		if n := agent.KillTaskTree(filepath.Join(s.dataDir, "tasks", t.ID)); n > 0 {
 			log.Printf("[task] #%s 暂停时清理后台作业 %d 个", t.ID, n)
 		}
 		go s.reconcileConcurrency()
@@ -166,7 +166,7 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		// 落终态 timeout（未完成·已停止）。与暂停不同，急停不可恢复（可经复跑重新启动）。
 		s.engine.cancelExec(t.ID, agent.AbortTaskKilled)
 		s.cancelTaskChat(t.ID, agent.AbortChatKilled)
-		if n := agent.KillJobsForTaskDir(filepath.Join(s.dataDir, "tasks", t.ID)); n > 0 {
+		if n := agent.KillTaskTree(filepath.Join(s.dataDir, "tasks", t.ID)); n > 0 {
 			log.Printf("[task] #%s 急停时清理后台作业 %d 个", t.ID, n)
 		}
 		won, err := s.m.SetTaskStatusGuarded(t.ID, "timeout")

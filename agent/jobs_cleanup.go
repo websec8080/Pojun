@@ -47,3 +47,11 @@ func KillJobsForTaskDir(taskDir string) int {
 	}
 	return killed
 }
+
+// KillTaskTree terminates every process of a task: the registered background
+// jobs (KillJobsForTaskDir, by process group) plus any orphan that detached
+// from its job's process group (double-fork, setsid, nohup) and still sits
+// inside the task directory. Returns the total number of processes signalled.
+func KillTaskTree(taskDir string) int {
+	return KillJobsForTaskDir(taskDir) + killTaskOrphans(taskDir)
+}
