@@ -1170,6 +1170,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/exploration/findings/{id}", s.deleteFinding)
 	mux.HandleFunc("GET /api/exploration/intents", s.intents)
 	mux.HandleFunc("GET /api/exploration/graph", s.explorationGraph)
+	mux.HandleFunc("GET /api/exploration/node", s.explorationNode)
 	mux.HandleFunc("GET /api/exploration/nodes", s.explorationNodes)
 	mux.HandleFunc("GET /api/exploration/activity", s.activity)
 	mux.HandleFunc("GET /api/exploration/activity/history", s.activityHistory)
@@ -3520,7 +3521,33 @@ func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 		nodes = append(nodes, sourceNodes...)
 		edges = append(edges, sourceEdges...)
 	}
-	writeJSON(w, 200, map[string]any{"nodes": taskNodeDTOs(nodes), "edges": edgeDTOs(edges)})
+	writeJSON(w, 200, map[string]any{"nodes": taskNodeGraphDTOs(nodes), "edges": edgeDTOs(edges)})
+}
+
+// explorationNode returns one full node (untruncated payload) by id, resolving
+// across this task's direct sources so inherited nodes resolve too. It backs the
+// graph detail drawer's lazy-load of payloads the list endpoint truncated.
+func (s *Server) explorationNode(w http.ResponseWriter, r *http.Request) {
+	id := int64(atoiDefault(r.URL.Query().Get("id"), 0))
+	if id <= 0 {
+		writeErr(w, 400, "bad node id")
+		return
+	}
+	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	if t == nil {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	node, err := t.Store.GetNodeWithSources(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if node == nil {
+		writeErr(w, 404, "node not found")
+		return
+	}
+	writeJSON(w, 200, taskNodeDTO(node))
 }
 
 // explorationNodes serves the 播报板: this task's own exploration nodes as a

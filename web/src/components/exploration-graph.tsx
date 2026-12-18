@@ -42,6 +42,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { toneClasses, type Tone } from "@/lib/status";
+import { api } from "@/lib/api";
 import type { Edge, ExploreKind, TaskNode } from "@/lib/types";
 
 export const relLabel: Record<string, string> = {
@@ -381,18 +382,51 @@ function NodeDetailSheet({
   nodesById,
   onSelect,
   onOpenChange,
+  taskId,
 }: {
   node: TaskNode | null;
   nodesById: Map<string, TaskNode>;
   onSelect: (n: TaskNode) => void;
   onOpenChange: (open: boolean) => void;
+  taskId?: string;
 }) {
   const [copied, setCopied] = React.useState(false);
+  // 列表接口截断了 payload 显示文本：打开详情抽屉时按 id 懒加载完整节点。
+  // keyed on node id（而非 node 对象）——轮询会把同一 id 的 node 换成新对象，
+  // 那样重跑 effect 会清掉已加载的完整数据、每 20s 闪一次。
+  const [full, setFull] = React.useState<TaskNode | null>(null);
+  const [loadingFull, setLoadingFull] = React.useState(false);
+  const nodeId = node?.id;
+  const truncated = node?.payload_truncated;
+  React.useEffect(() => {
+    setFull(null);
+    setLoadingFull(false);
+    if (!nodeId || !truncated || !taskId) return;
+    let alive = true;
+    setLoadingFull(true);
+    api
+      .explorationNode(nodeId, taskId)
+      .then((fullNode) => {
+        if (alive) setFull(fullNode);
+      })
+      .catch(() => {
+        /* 懒加载失败：保留截断预览 */
+      })
+      .finally(() => {
+        if (alive) setLoadingFull(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [nodeId, truncated, taskId]);
+
+  const display = full ?? node;
   const meta = node ? (typeMeta[viewKind(node)] ?? typeMeta.intent) : null;
   const Icon = meta?.icon;
-  const raw = node ? JSON.stringify(node, null, 2) : "";
-  const memberIds = node ? digestMemberIds(node) : [];
+  const raw = node ? JSON.stringify(display ?? node, null, 2) : "";
+  const memberIds = node && display ? digestMemberIds(display) : [];
   const members = memberIds.map((id) => nodesById.get(id)).filter((m): m is TaskNode => !!m);
+  const conclusion = display ? nodeSummary(display) : "";
 
   const copy = () => {
     void navigator.clipboard?.writeText(raw).then(() => {
@@ -456,12 +490,17 @@ function NodeDetailSheet({
 
                 {node.type === "digest" && (
                   <>
-                    {nodeSummary(node) && (
+                    {conclusion && (
                       <section className="border-t pt-3">
                         <h4 className="mb-1.5 font-medium text-muted-foreground text-xs">压缩结论</h4>
                         <p className="whitespace-pre-wrap break-words text-foreground text-sm leading-relaxed">
-                          {nodeSummary(node)}
+                          {conclusion}
                         </p>
+                        {truncated && (
+                          <p className="mt-1.5 text-[11px] text-muted-foreground">
+                            {loadingFull ? "正在加载完整结论…" : full ? "已加载完整结论" : "结论较长，已截断预览"}
+                          </p>
+                        )}
                       </section>
                     )}
                     <section className="border-t pt-3">
@@ -530,10 +569,12 @@ function ExplorationGraphInner({
   nodes,
   edges,
   emptyHint = "暂无探索数据",
+  taskId,
 }: {
   nodes: TaskNode[];
   edges: Edge[];
   emptyHint?: string;
+  taskId?: string;
 }) {
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<ExploreRFNode>([]);
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<RFEdge>([]);
@@ -646,6 +687,7 @@ function ExplorationGraphInner({
         nodesById={nodesById}
         onSelect={setSelected}
         onOpenChange={(o) => !o && setSelected(null)}
+        taskId={taskId}
       />
     </>
   );
@@ -658,16 +700,18 @@ export function ExplorationGraph({
   edges,
   className,
   emptyHint,
+  taskId,
 }: {
   nodes: TaskNode[];
   edges: Edge[];
   className?: string;
   emptyHint?: string;
+  taskId?: string;
 }) {
   return (
     <div className={cn("w-full overflow-hidden rounded-xl", className)}>
       <ReactFlowProvider>
-        <ExplorationGraphInner nodes={nodes} edges={edges} emptyHint={emptyHint} />
+        <ExplorationGraphInner nodes={nodes} edges={edges} emptyHint={emptyHint} taskId={taskId} />
       </ReactFlowProvider>
     </div>
   );

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -207,6 +208,10 @@ type TaskNodeDTO struct {
 	// 之前这些原因完全不落库，界面上只看到一个空状态——用户看到「一堆子任务异常
 	// 中断」却不知道为什么中断。
 	BlockedReason string `json:"blocked_reason,omitempty"`
+	// PayloadTruncated 标记列表接口（图谱）里该节点的 payload 显示文本被截断，
+	// 完整 payload 需按 id 懒加载（GET /api/exploration/node）。结构字段（如
+	// digest 的 member_ids）始终完整，图谱折叠/详情解析不受影响。
+	PayloadTruncated bool `json:"payload_truncated,omitempty"`
 }
 
 func taskNodeDTO(n *db.Node) TaskNodeDTO {
@@ -284,6 +289,97 @@ func taskNodeDTOs(in []*db.Node) []TaskNodeDTO {
 	out := make([]TaskNodeDTO, 0, len(in))
 	for _, n := range in {
 		out = append(out, taskNodeDTO(n))
+	}
+	return out
+}
+
+// truncatablePayloadKeys 是图谱列表 payload 里可以安全截断的「显示文本」字段。
+// 结构字段（digest 的 member_ids、各类 id/refs）刻意不在表内，保证图谱折叠与
+// 详情解析始终拿到完整数据。只有这些键下的字符串值会被压到 payloadTruncateCap。
+var truncatablePayloadKeys = map[string]bool{
+	"body": true, "summary": true, "text": true, "description": true,
+	"name": true, "detail": true, "content": true, "conclusion": true,
+}
+
+// payloadTruncateCap 是列表接口里单个显示文本字段的字符上限（按 rune 截断，
+// 不会在 UTF-8 多字节字符中间切断）。图谱节点卡只显示 3 行摘要，这个上限远
+// 超卡片所需；完整文本靠详情抽屉懒加载取回。
+const payloadTruncateCap = 600
+
+// truncateNodePayload 把节点 payload 里的显示文本字段压缩到上限。返回(可能未
+// 变的 payload, 是否发生了截断)。非 JSON 或不可解析的 payload 原样保留。
+// 用 UseNumber 解码,重序列化时数字不走 float64,杜绝大整数(节点 id)精度损失。
+func truncateNodePayload(raw json.RawMessage) (json.RawMessage, bool) {
+	if len(raw) == 0 {
+		return raw, false
+	}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return raw, false
+	}
+	truncated := false
+	v = truncatePayloadValue(v, &truncated)
+	if !truncated {
+		return raw, false
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return raw, false
+	}
+	return out, true
+}
+
+func truncatePayloadValue(v any, truncated *bool) any {
+	switch t := v.(type) {
+	case string:
+		if s, cut := truncateString(t); cut {
+			*truncated = true
+			return s
+		}
+		return t
+	case map[string]any:
+		for k, val := range t {
+			if truncatablePayloadKeys[k] {
+				t[k] = truncatePayloadValue(val, truncated)
+			}
+		}
+		return t
+	case []any:
+		for i, val := range t {
+			t[i] = truncatePayloadValue(val, truncated)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+// truncateString 按 rune 截断到 payloadTruncateCap，返回(截断后的串, 是否截断)。
+func truncateString(s string) (string, bool) {
+	r := []rune(s)
+	if len(r) <= payloadTruncateCap {
+		return s, false
+	}
+	return string(r[:payloadTruncateCap]) + "…", true
+}
+
+// taskNodeGraphDTO 是图谱列表用的节点 DTO：payload 显示文本被截断（结构字段
+// 完整），PayloadTruncated 标记让前端在打开详情时按需懒加载完整节点。
+func taskNodeGraphDTO(n *db.Node) TaskNodeDTO {
+	d := taskNodeDTO(n)
+	if p, truncated := truncateNodePayload(n.Payload); truncated {
+		d.Payload = string(p)
+		d.PayloadTruncated = true
+	}
+	return d
+}
+
+func taskNodeGraphDTOs(in []*db.Node) []TaskNodeDTO {
+	out := make([]TaskNodeDTO, 0, len(in))
+	for _, n := range in {
+		out = append(out, taskNodeGraphDTO(n))
 	}
 	return out
 }

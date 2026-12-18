@@ -1004,6 +1004,9 @@ export const api = {
       .then(arr)
       .catch(() => [] as ConvTokenSummary[]),
   explorationGraph: (task?: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/graph${tq(task)}`),
+  // 单节点完整 payload（图谱列表接口把显示文本截断了，详情抽屉按 id 懒加载）。
+  explorationNode: (id: string, task?: string) =>
+    get<TaskNode>(`/exploration/node?id=${encodeURIComponent(id)}${task ? `&task=${encodeURIComponent(task)}` : ""}`),
   // 播报板:服务端按创建顺序分页的探索节点(默认最新在前)。
   explorationNodes: (task: string, query: ExplorationNodeQuery = {}) => {
     const q = new URLSearchParams();
