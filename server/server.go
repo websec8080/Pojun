@@ -127,6 +127,11 @@ type Server struct {
 	// has its own write lock, but status→delete is a read-then-write sequence.
 	trafficRetentionMu sync.Mutex
 
+	// taskMetrics caches listTasks' TaskListMetricsAll aggregate (5 LATERAL
+	// subqueries per task, polled every 5s by the dashboard). A short TTL lets
+	// concurrent tabs share one compute; metrics lag at most a few seconds.
+	taskMetrics taskMetricsCache
+
 	cfgMu     sync.Mutex
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
 	// llmProv is the fully-decorated global provider (recorder + failover chain)
@@ -1603,13 +1608,43 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// taskMetricsCache bounds staleness of TaskListMetricsAll for the task list. On a
+// transient error it keeps serving the last good snapshot instead of erroring the
+// whole list (the caller renders zero metrics for a task it has never seen).
+type taskMetricsCache struct {
+	mu      sync.Mutex
+	at      time.Time
+	metrics map[int64]db.TaskListMetrics
+}
+
+const taskMetricsCacheTTL = 3 * time.Second
+
+func (c *taskMetricsCache) get(pg *db.DB) map[int64]db.TaskListMetrics {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if c.metrics != nil && now.Sub(c.at) < taskMetricsCacheTTL {
+		return c.metrics
+	}
+	metrics, err := pg.TaskListMetricsAll()
+	if err != nil {
+		if c.metrics != nil {
+			return c.metrics
+		}
+		return map[int64]db.TaskListMetrics{}
+	}
+	c.metrics = metrics
+	c.at = now
+	return metrics
+}
+
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	active := ""
 	if t := s.m.ActiveTask(); t != nil {
 		active = t.ID
 	}
 	list := s.m.List()
-	metrics, _ := s.m.PG().TaskListMetricsAll()
+	metrics := s.taskMetrics.get(s.m.PG())
 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
