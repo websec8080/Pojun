@@ -69,6 +69,7 @@ export default function SystemSettingsPage() {
   const [savingProxy, setSavingProxy] = React.useState(false);
   const [globalProxyInput, setGlobalProxyInput] = React.useState("");
   const [savedGlobalProxy, setSavedGlobalProxy] = React.useState(""); // #33：状态提示跟已保存值，不跟草稿
+  const [wireAllowDirect, setWireAllowDirect] = React.useState(false); // raw_http/race_http 直连开关(默认关)
   const [artMaxCount, setArtMaxCount] = React.useState("");
   const [artMaxBytes, setArtMaxBytes] = React.useState("");
   const [savingArtifactQuota, setSavingArtifactQuota] = React.useState(false);
@@ -138,6 +139,7 @@ export default function SystemSettingsPage() {
     setProxyInput(s.web_search_proxy ?? "");
     setGlobalProxyInput(s.global_proxy ?? "");
     setSavedGlobalProxy(s.global_proxy ?? "");
+    setWireAllowDirect(!!s.wire_allow_direct);
     setArtMaxCount(String(s.artifact_max_count ?? ""));
     setArtMaxBytes(String(Math.round((s.artifact_max_bytes ?? 0) / (1024 * 1024)) || ""));
     setPyInterp(s.python_interpreter ?? "");
@@ -441,6 +443,20 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => {
         setNoaCompaction(!v); // revert on failure
+        toast.error(`保存失败：${(e as Error).message}`);
+      });
+  };
+
+  const toggleWireAllowDirect = (v: boolean) => {
+    setWireAllowDirect(v); // optimistic
+    api
+      .setSettings({ wire_allow_direct: v })
+      .then((s) => {
+        apply(s);
+        toast.success(v ? "已允许 raw_http/race_http 直连（direct:true 生效）" : "已禁止直连（raw_http/race_http 全部经记录代理出网）");
+      })
+      .catch((e) => {
+        setWireAllowDirect(!v); // revert on failure
         toast.error(`保存失败：${(e as Error).message}`);
       });
   };
@@ -799,6 +815,35 @@ export default function SystemSettingsPage() {
             </p>
           </CardContent>
         </Card>
+{showAdvanced && (
+        <Card className="order-15">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlertIcon className="size-4" />
+              raw/race HTTP 直连
+            </CardTitle>
+            <CardDescription id="wire-allow-direct-description">
+              默认关闭。关闭时 <b>raw_http / race_http</b> 工具始终经记录代理出网（流量被记录、受出口管控），
+              工具参数 <code>direct:true</code> 会被忽略。开启后才允许 <code>direct:true</code> 绕过记录代理直连
+              目标源（仍做 scope 软记账，不影响拦截规则与审批门）。
+              <br />
+              仅建议在需要构造原始请求（请求走私 / 竞态）且代理会破坏字节流的场景开启。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-4">
+            <Label htmlFor="wire-allow-direct" className="font-normal text-muted-foreground text-sm">
+              {wireAllowDirect ? "已开启 · direct:true 可直连" : "已关闭 · 全出口走记录代理"}
+            </Label>
+            <Switch
+              id="wire-allow-direct"
+              aria-describedby="wire-allow-direct-description"
+              checked={wireAllowDirect}
+              disabled={!loaded || saving}
+              onCheckedChange={toggleWireAllowDirect}
+            />
+          </CardContent>
+        </Card>
+)}
 {showAdvanced && (
         <Card className="order-16">
           <CardHeader>
