@@ -29,6 +29,7 @@ import (
 	"github.com/chu0119/pojun/mihomo"
 	"github.com/chu0119/pojun/port_oast"
 	"github.com/chu0119/pojun/resource"
+	"github.com/chu0119/pojun/resource/wordlists"
 	"github.com/chu0119/pojun/traffic"
 	"github.com/chu0119/pojun/vulnintel"
 )
@@ -812,6 +813,16 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())
 	// raw_http/race_http 直连闸门：注入一次，工具执行时按需读当前开关（默认关）。
 	agent.SetWireDirectAllowed(m.WireDirectAllowed)
+	// 内置字典兜底：把 go:embed 的四个轻量字典落盘到 <data>/wordlists，并告知
+	// worker 提示词（无 /opt/SecLists 时按此路径引导目录/参数发现）。best-effort：
+	// 落盘失败只告警不阻断启动，提示词片段按落盘结果决定是否注入。
+	if paths, err := wordlists.WriteTo(filepath.Join(dir, "wordlists")); err != nil {
+		log.Printf("[wordlists] 落盘失败（worker 将不注入内置字典提示）: %v", err)
+		agent.SetBuiltinWordlistDir("")
+	} else {
+		agent.SetBuiltinWordlistDir(filepath.Join(dir, "wordlists"))
+		log.Printf("[wordlists] 已落盘 %d 个内置字典到 %s", len(paths), filepath.Join(dir, "wordlists"))
+	}
 	if proxyAddr != "" {
 		// 录制端口被占时向后顺延（升级瞬间旧进程未退出、本机已有代理占 8788 等），
 		// 不让录制直接失败后工具仍指向空代理。

@@ -164,10 +164,15 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 		if strings.TrimSpace(o.ProxyAddr) != "" {
 			egress.Present, egress.Reason, egress.Text = true, "", workerEgressBlock(o.ProxyAddr)
 		}
+		wlist := conditional("builtin_wordlists", "内置字典", "需内置字典落盘", "内置字典未落盘")
+		if builtinWordlistDir != "" {
+			wlist.Present, wlist.Reason, wlist.Text = true, "", builtinWordlistsGuidance()
+		}
 		out := []PromptSegment{
 			traffic,
 			egress,
 			code("artifact_spec", "中间产物输出规约", workerArtifactSpec(runDir)),
+			wlist,
 			code("scanner_first", "扫描器优先", scannerFirstGuidance),
 			code("tool_opsec", "工具特征统一", toolOpsecGuidance),
 			code("skill_routing", "技能路由", skillRoutingGuidance),

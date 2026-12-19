@@ -7,6 +7,8 @@ package wordlists
 
 import (
 	_ "embed"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -52,6 +54,30 @@ func Lines(k Kind) []string {
 // Count 返回指定字典的条目数（未知 kind 返回 0）。
 func Count(k Kind) int {
 	return len(Lines(k))
+}
+
+// WriteTo 把四个内置字典原样落盘到 dir 下（common.txt / api.txt / subdomains.txt /
+// params.txt），供 ffuf / gobuster 等扫描器在没有外部 SecLists 时直接 -w 使用。
+// 目录不存在会自动创建；返回实际写入的文件绝对路径列表。写入失败返回已写入的部分与
+// 错误——调用方自行决定是否因此阻断启动（默认 best-effort，不阻断）。
+func WriteTo(dir string) ([]string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	var written []string
+	for _, k := range []Kind{Common, API, Subdomains, Params} {
+		raw, ok := all[k]
+		if !ok {
+			continue
+		}
+		name := string(k) + ".txt"
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(raw), 0o644); err != nil {
+			return written, err
+		}
+		written = append(written, p)
+	}
+	return written, nil
 }
 
 func splitEntries(raw string) []string {

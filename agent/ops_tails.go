@@ -1,5 +1,7 @@
 package agent
 
+import "strings"
+
 // 作业硬尾巴（v0.4.63）：
 // 代码注入到 worker/planner 系统提示末尾，不随 UI 改词消失。
 //
@@ -170,3 +172,26 @@ const execFacePlannerGuidance = `
 - 攻击链续跳已自动派发继任意图（report_finding 回执里的 chain_intent_id）——不要为同一维度重复派单；如需变体，改参数或换入口。
 - list_facts(q=凭据/token/shell) 复用已拿到的弹药；同一资产同一维度 ≥2 次零产出必须换维度。
 `
+
+// builtinWordlistDir 是平台内置字典的落盘目录（<data>/wordlists），由 server 启动时
+// 通过 SetBuiltinWordlistDir 注入一次。空串 = 未落盘（预览/测试环境），不注入提示词。
+var builtinWordlistDir string
+
+// SetBuiltinWordlistDir 记录内置字典落盘目录。server 启动时调用一次；传入空串即恢复
+// 「不注入内置字典提示」，提示词片段退化为空、不误导 worker。
+func SetBuiltinWordlistDir(dir string) { builtinWordlistDir = strings.TrimSpace(dir) }
+
+// builtinWordlistsGuidance 是 worker 的「内置字典兜底」硬尾巴：没有 /opt/SecLists 时
+// 引导用平台随包内置的轻量字典，避免弱模型因字典路径不存在就跳过目录/参数发现。
+// builtinWordlistDir 未设置时返回空串（不注入，行为与升级前一致）。
+func builtinWordlistsGuidance() string {
+	if builtinWordlistDir == "" {
+		return ""
+	}
+	return "\n\n【内置字典（无 /opt/SecLists 时的兜底）】\n" +
+		"- 平台已把轻量字典解压到 " + builtinWordlistDir + "：common.txt（通用用户名/口令）、" +
+		"api.txt（API 路径段）、subdomains.txt（子域前缀）、params.txt（常见参数名）。\n" +
+		"- 没有 /opt/SecLists 时：目录爆破用 `-w " + builtinWordlistDir + "/common.txt`（或 api.txt），" +
+		"子域枚举用 subdomains.txt，参数 fuzz 用 params.txt——不要因为 SecLists 路径不存在就跳过目录/参数发现。\n" +
+		"- 这些是轻量兜底字典：先小字典快扫有信号再扩全量，不要用它们替代 SecLists 的大字典。"
+}

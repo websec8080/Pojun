@@ -1,6 +1,8 @@
 package wordlists
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,5 +46,37 @@ func TestUnknownKindReturnsNil(t *testing.T) {
 	}
 	if got := Count("nope"); got != 0 {
 		t.Fatalf("Count(unknown) = %d, want 0", got)
+	}
+}
+
+func TestWriteTo(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := WriteTo(dir)
+	if err != nil {
+		t.Fatalf("WriteTo: %v", err)
+	}
+	if len(paths) != 4 {
+		t.Fatalf("WriteTo wrote %d files, want 4", len(paths))
+	}
+	for _, k := range []Kind{Common, API, Subdomains, Params} {
+		name := string(k) + ".txt"
+		p := filepath.Join(dir, name)
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if len(data) == 0 {
+			t.Errorf("%s written empty", name)
+		}
+	}
+}
+
+func TestWriteToCreatesDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "wordlists")
+	if _, err := WriteTo(dir); err != nil {
+		t.Fatalf("WriteTo(create dir): %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("dir not created: %v", err)
 	}
 }
