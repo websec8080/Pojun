@@ -318,6 +318,7 @@ type Manager struct {
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
+	stagnation  *stagnationWatch       // 录制流量停滞观察器（traffic 开启时创建；autopilot 读取新颖度）
 	oast        *port_oast.OAST        // 带外回调监听器（config oast.enabled=false 时为 nil）
 	mihomo      *mihomo.Manager        // 本机 Clash.Meta 内核（订阅 YAML → mixed-port → 代理池入口）
 	transparent *egress.Transparent    // 透明代理转发：本地 SOCKS5 + iptables REDIRECT + DNS 远端解析（裸 socket 出站身份隐藏；config.json egress.transparent）
@@ -553,6 +554,9 @@ const (
 	// 任务并发上限:开关 + 上限数。默认关闭;开启后默认上限 5(见 defaultConcurrencyLimit)。
 	settingConcurrencyOn    = "task_concurrency_enabled"
 	settingConcurrencyLimit = "task_concurrency_limit"
+	// raw_http/race_http 的「直连」开关。默认关闭——所有出站必须走记录代理；
+	// 开启后工具参数 direct:true 才真正绕过出口代理直连 origin（scope 仍软记账）。
+	settingWireDirect = "wire_allow_direct"
 	// 实验功能:noa 模型驱动上下文压缩(norma v0.4.0)。默认关闭——开启后平台接入的四类
 	// agent(planner/worker/主 agent/对话)由 noa 接管上下文压缩,取代内置 compaction。
 	// 每 run 读一次,切换只影响之后启动的 run。
@@ -598,6 +602,18 @@ func (m *Manager) SetConcurrency(enabled bool, limit int) error {
 		return err
 	}
 	return m.pg.SetSetting(settingConcurrencyOn, strconv.FormatBool(enabled))
+}
+
+// WireDirectAllowed reports whether raw_http/race_http may bypass the recording
+// egress proxy when the tool passes direct:true. Default off — all egress goes
+// through the proxy (recorded + governed). Read per-call so a toggle applies live.
+func (m *Manager) WireDirectAllowed() bool {
+	return m.pg.GetBool(settingWireDirect, false)
+}
+
+// SetWireDirect persists the raw_http/race_http direct-egress toggle.
+func (m *Manager) SetWireDirect(allowed bool) error {
+	return m.pg.SetBool(settingWireDirect, allowed)
 }
 
 // Workers returns the configured concurrent work-agent count (default 3). Read
@@ -794,6 +810,8 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	mihomoMgr := mihomo.New(dir)
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), mihomo: mihomoMgr}
 	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())
+	// raw_http/race_http 直连闸门：注入一次，工具执行时按需读当前开关（默认关）。
+	agent.SetWireDirectAllowed(m.WireDirectAllowed)
 	if proxyAddr != "" {
 		// 录制端口被占时向后顺延（升级瞬间旧进程未退出、本机已有代理占 8788 等），
 		// 不让录制直接失败后工具仍指向空代理。
@@ -823,6 +841,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		if tr != nil {
 			m.traffic = tr
 			m.startRecordingProxy(tr)
+			m.startStagnationWatch()
 		}
 	}
 	// 透明代理转发（出站身份隐藏核心，config.json egress.transparent）：

@@ -151,10 +151,11 @@ func (e *Engine) autopilotTick(now time.Time) {
 			continue
 		}
 		// 进度指纹 = 事实 + 漏洞 + 资产。纯事实数会被「复述/拆碎」灌水；新资产与新
-		// 漏洞才是真实推进（v0.7.0）。
+		// 漏洞才是真实推进（v0.7.0）。另加「响应签名新颖度」：DB 计数不动但 scope 内
+		// 有新 endpoint 签名，说明 worker 仍在探索新端点而非空转重试（v0.13）。
 		progress := st.Facts + st.Findings + st.Assets
 		tr := e.trackFor(id)
-		if tr.lastProgressAt.IsZero() || progress > tr.baseline {
+		if tr.lastProgressAt.IsZero() || progress > tr.baseline || e.novelInScope(id, tr.lastProgressAt) {
 			tr.baseline = progress
 			tr.lastProgressAt = now
 			tr.nudges = 0
@@ -195,6 +196,31 @@ func (e *Engine) autopilotTick(now time.Time) {
 			}
 		}
 	}
+}
+
+// novelInScope 判断任务自 since 以来是否在 scope 内产生了新的响应签名——autopilot
+// 进度指纹的补充信号。录制流量是任务无关的，这里用 scope 匹配把 host 归属到任务：
+// scope 内 host 有新签名 → 视同进展，避免把「活跃探索」误判成「空转重试」。
+func (e *Engine) novelInScope(taskID string, since time.Time) bool {
+	w := e.m.stagnation
+	if w == nil || since.IsZero() || e.m.assets == nil {
+		return false
+	}
+	hosts := w.novelHostsSince(since)
+	if len(hosts) == 0 {
+		return false
+	}
+	id, err := parseTaskID(taskID)
+	if err != nil {
+		return false
+	}
+	for _, h := range hosts {
+		allowed, hasScope, err := e.m.assets.ScopeAllowsHost(id, h)
+		if err == nil && hasScope && allowed {
+			return true
+		}
+	}
+	return false
 }
 
 // tryAutopilotExtend 把任务的绝对 deadline 往后推。返回 true 表示已延长。

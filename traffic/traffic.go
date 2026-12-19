@@ -217,6 +217,10 @@ type Traffic struct {
 	// host 粒度足够熔断统计,并发同 host 偶尔错位可接受)。
 	lastPick      sync.Map // host(string) -> proxy URL string
 	lastPickCount atomic.Int64
+	// observers 是录制完成后的回调（停滞检测等）。录制代理是任务无关的，
+	// 观察者收到的 Observed 不含 task_id（见 idscan.go 的同类说明）。
+	obMu      sync.Mutex
+	observers []func(Observed)
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -559,6 +563,7 @@ func (s *sink) Response(f *mproxy.Flow) {
 		}
 	}
 	s.t.record(f)
+	s.t.notifyObservers(f)
 }
 
 // RequestError fires when a request through an established MITM tunnel fails. If

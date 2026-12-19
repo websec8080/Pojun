@@ -4361,6 +4361,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"compactor_profile_id":     s.m.CompactorProfileID(),
 		"task_concurrency_enabled": concOn,    // 任务并发上限开关(默认关)
 		"task_concurrency_limit":   concLimit, // 同时运行任务上限(开启后默认5)
+		"wire_allow_direct":        s.m.WireDirectAllowed(), // raw_http/race_http 直连开关(默认关)
 		// 任务自动收尾（v0.5.0）：连续无新增 / 覆盖率达标 / 最大规划轮数。
 		"auto_finish_enabled":      af.Enabled,
 		"auto_finish_idle_rounds":  af.IdleRounds,
@@ -4496,6 +4497,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 任务并发上限:同时「运行中」的任务数上限。关闭=不限;开启后新建任务超限则排队,有空位自动启动。
 		ConcurrencyEnabled *bool `json:"task_concurrency_enabled"`
 		ConcurrencyLimit   *int  `json:"task_concurrency_limit"`
+		// raw_http/race_http 直连开关：null=不改。开启后工具参数 direct:true 才绕过出口代理。
+		WireDirect *bool `json:"wire_allow_direct"`
 		// 任务自动收尾（v0.5.0）：连续 N 轮零新增 / 覆盖率阈值 / 最大规划轮数。
 		AutoFinishEnabled    *bool `json:"auto_finish_enabled"`
 		AutoFinishIdleRounds *int  `json:"auto_finish_idle_rounds"`
@@ -4673,6 +4676,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		// 立即协调一次:关闭时放行全部排队,调高上限时补位启动,不必等下一个 tick。
 		go s.reconcileConcurrency()
+	}
+	if req.WireDirect != nil {
+		if err := s.m.SetWireDirect(*req.WireDirect); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	// 任务自动收尾（v0.5.0）：即时生效，下一轮 planner 读取。
 	if req.AutoFinishEnabled != nil {

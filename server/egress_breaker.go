@@ -35,6 +35,7 @@ const (
 // egressNetTools 是名字本身即触目标的工具（调用成功=出口可用）。
 var egressNetTools = map[string]bool{
 	"http_request": true, "http_probe": true, "scan_with_nuclei": true,
+	"raw_http": true, "race_http": true,
 	"api_contract": true, "diff_responses": true, "session_login": true,
 	"js_audit": true, "api_fuzz": true, "validate_finding": true,
 	"validate_oob": true, "authz_matrix": true, "jwt_probe": true,

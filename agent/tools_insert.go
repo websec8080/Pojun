@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"regexp"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -1067,6 +1067,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// miniapp_audit（v0.4.99）：微信小程序解包产物目录审计——接口/密钥/云环境/
 		// 签名候选/路由/sourceMap/OSV。与 js_audit 共用内嵌 Python 的 --dir 分支。
 		t.miniappAudit(),
+		// apk_analyze：静态 APK 分析（组件/权限/签名/URL/密钥），纯本地无网络。
+		t.apkAnalyzeTool(),
 		// 白盒审计五件套（v0.9.86）：源码在任务目录内时先 map 再定规则，
 		// sast_scan 只跑 semgrep（无 shell），code_trace/patch_variants 做静态线索。
 		t.repoMap(), t.taintSpec(), t.sastScan(), t.codeTrace(), t.patchVariants(),
@@ -1084,6 +1086,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// 原生 HTTP 执行器 + 会话复用（红队版 v0.7.0 下放）：直接发请求拿结构化结果，
 		// 登录态进任务级 cookie jar 跨意图复用——「登录→越权→回读」成为基本能力。
 		t.httpRequest(), t.sessionLogin(),
+		// raw_http / race_http：原始 HTTP/1.1 请求（保 header 顺序/大小写/重复）与
+		// 同步突发竞态探测——http_request 表达不了的请求走私/畸形头/TOCTOU 场景。
+		t.rawHTTPTool(), t.raceHTTPTool(),
 		// PoC 脚手架（红队版 v0.7.0 下放）：按类别生成可运行的验证骨架。
 		t.pocScaffold(),
 		// 任务级后台作业（红队版 v0.7.0 下放）：长扫描跨意图存活。
@@ -1136,6 +1141,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.httpProbe(),
 		// js_audit（v0.4.59）：SPA/webpack 源码泄露审计（mainagent 与 worker 同款）。
 		t.jsAudit(),
+		// apk_analyze：静态 APK 分析（mainagent 与 worker 同款）。
+		t.apkAnalyzeTool(),
 		// 白盒审计五件套（v0.9.86）：源码在任务目录内时先 map 再定规则，
 		// sast_scan 只跑 semgrep（无 shell），code_trace/patch_variants 做静态线索。
 		t.repoMap(), t.taintSpec(), t.sastScan(), t.codeTrace(), t.patchVariants(),
@@ -1153,6 +1160,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		t.httpRequest(), t.sessionLogin(),
+		// raw_http / race_http：原始 HTTP/1.1 请求与同步突发竞态（mainagent 与 worker 同款）。
+		t.rawHTTPTool(), t.raceHTTPTool(),
 		t.diffResponses(),
 		// api_contract：读目标暴露的 API 契约文件，拿到比爬虫更准的接口清单。
 		t.apiContractTool(),
