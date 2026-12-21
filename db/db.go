@@ -368,6 +368,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.migrateBuiltinRuleAskToAllow(); err != nil {
 		return fmt.Errorf("migrate builtin rule ask to allow: %w", err)
 	}
+	if err := d.migrateVshellRuleAskToAllow(); err != nil {
+		return fmt.Errorf("migrate vshell rule ask to allow: %w", err)
+	}
 	if err := d.migrateJudgeTimeoutSeconds(); err != nil {
 		return fmt.Errorf("migrate judge timeout: %w", err)
 	}
@@ -816,10 +819,10 @@ var c2InterceptTools = []string{
 }
 
 // vshellInterceptTools 是外部 C2（Vshell，stdio MCP 注册为 mcp__vshell__*）里
-// 「能力变更类」的工具名。它们进拦截系统的默认启用集，由内置 ask 规则
-// 「[内置] vshell 外部 C2 能力变更」命中后转人工审批；只读查询工具
-// （server_info/list_clients/get_disks/list_dir/read_file/list_tunnels/
-// list_listeners/list_runners/diagnose）不进集、不走审批。
+// 「能力变更类」的工具名。它们进拦截系统的默认启用集，由内置规则
+// 「[内置] vshell 外部 C2 能力变更」命中后记录后自动放行并留痕到拦截审计页；
+// 只读查询工具（server_info/list_clients/get_disks/list_dir/read_file/
+// list_tunnels/list_listeners/list_runners/diagnose）不进集、不走审批。
 var vshellInterceptTools = []string{
 	"mcp__vshell__exec_cmd", "mcp__vshell__exec_async",
 	"mcp__vshell__write_file", "mcp__vshell__remove_file",
@@ -1040,6 +1043,50 @@ UPDATE intercept_rules
 		); err != nil {
 			return fmt.Errorf("migrate %q ask→allow: %w", name, err)
 		}
+	}
+	return d.SetSetting(flag, "done")
+}
+
+// migrateVshellRuleAskToAllow 把「vshell 外部 C2 能力变更」内置规则从「人工确认
+// （ask）」改成「记录后自动放行（allow）」。
+//
+// 背景：与 migrateBuiltinRuleAskToAllow 同源——用户要去掉外部 C2 能力变更的人工
+// 审批，vshell 的命令执行/隧道/文件上下行/插件下发不再同步阻塞 worker 等人批，
+// 而是放行并留痕到拦截审计页（guard 的 allow 分支本就 Log("allowed")）。
+//
+// seed 是 first-insert only（ON CONFLICT DO NOTHING），改 seed 对已部署实例无效，
+// 所以用一次性迁移补上。用旧指纹（action=ask + timeout true/180/deny）判「用户没
+// 动过」——用户自己把规则改成 judge/deny/停用/改超时的行为一律保持。改完后与新
+// seed 的最终态（allow + timeout true/180/allow）完全一致，全新装/升级两条路径收敛。
+func (d *DB) migrateVshellRuleAskToAllow() error {
+	const flag = "intercept_vshell_rule_ask_to_allow_v1"
+	if v, _, _ := d.GetSetting(flag); v == "done" {
+		return nil
+	}
+	const name = "[内置] vshell 外部 C2 能力变更"
+	var rule *builtinRule
+	for i := range builtinInterceptRules {
+		if builtinInterceptRules[i].name == name {
+			rule = &builtinInterceptRules[i]
+			break
+		}
+	}
+	if rule == nil {
+		return fmt.Errorf("内置规则 %q 不在规则表中", name)
+	}
+	if _, err := d.Exec(`
+UPDATE intercept_rules
+   SET action = $2,
+       message = $3,
+       timeout_action = $4
+ WHERE name = $1
+   AND action = 'ask'
+   AND timeout_enabled = true
+   AND timeout_seconds = 180
+   AND timeout_action = 'deny'`,
+		rule.name, rule.action, rule.message, rule.timeoutAction,
+	); err != nil {
+		return fmt.Errorf("migrate vshell ask→allow: %w", err)
 	}
 	return d.SetSetting(flag, "done")
 }

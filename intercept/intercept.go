@@ -172,8 +172,9 @@ var defaultEnabledTools = []string{
 	"c2_payload", "c2_session_approve",
 	"c2_task", "c2_task_approve", "c2_task_cancel",
 	"payload_generate",
-	// 外部 C2（Vshell）：能力变更动作入集，由内置 ask 规则「[内置] vshell 外部
-	// C2 能力变更」命中后转人工审批；只读查询（list/read/get 类）不进集。
+	// 外部 C2（Vshell）：能力变更动作入集，由内置规则「[内置] vshell 外部
+	// C2 能力变更」命中后记录后自动放行（留痕到拦截审计页）；只读查询
+	// （list/read/get 类）不进集。
 	"mcp__vshell__exec_cmd", "mcp__vshell__exec_async",
 	"mcp__vshell__write_file", "mcp__vshell__remove_file",
 	"mcp__vshell__upload_file", "mcp__vshell__download_from_agent",

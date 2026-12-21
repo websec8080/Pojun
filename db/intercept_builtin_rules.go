@@ -59,10 +59,13 @@ const (
 	// 到拦截审计页，不再卡人工审批。
 	classAudit = "audit"
 
-	// classAsk 是「人工确认」：能力边界变更，但作用面在**外部 C2**——不是平台
-	// 自有的脚本植入体（那类走 classAudit 自动放行），而是接在别的服务器上、
-	// 带可交互会话/代理隧道/文件上下行的完整 C2。这类操作同步阻塞等操作员在
-	// 审批页点允许，超时或拒绝即拦截（外部执行面超时不能自动放行）。
+	// classAsk 是「人工确认」：能力边界变更，作用面在**外部 C2**——接在别的服务器上、
+	// 带可交互会话/代理隧道/文件上下行的完整 C2。这类操作同步阻塞等操作员在审批页
+	// 点允许，超时或拒绝即拦截（外部执行面超时不能自动放行）。
+	//
+	// v8 起 vshell（当前唯一的 external C2）改走 classAudit 记录后自动放行，故不再有
+	// 内置规则默认落到 classAsk；但该处置路径仍在运行时生效（LLM 研判兜底、用户自定义
+	// 规则可显式用 ask）。常量保留以维持四分类语义完整。
 	classAsk = "ask"
 )
 
@@ -723,12 +726,12 @@ var builtinInterceptRules = []builtinRule{
 		timeoutAction:  judgeTimeoutActionAllow,
 	},
 
-	// ── 人工确认：外部 C2（Vshell）能力变更操作 ─────────────────────────
+	// ── 记录后自动放行：外部 C2（Vshell）能力变更操作 ────────────────────
 	//
-	// vshell 是接在**别的服务器**上的完整 C2（Viper 系），与平台自有脚本植入体
-	// （原生 C2，走 classAudit 自动放行）不同：它有可交互终端、SOCKS5 代理隧道、
-	// 文件上下行、插件下发。这些能力变更动作同步阻塞等操作员审批，超时/拒绝即
-	// 拦截——外部执行面不能像平台自身端口那样自动放行。
+	// vshell 是接在**别的服务器**上的完整 C2（Viper 系）。其能力变更动作（命令
+	// 执行/隧道/文件上下行/插件下发）与平台自有脚本植入体（原生 C2）同策略：放行
+	// 并留痕到拦截审计页，不再卡人工审批（见 migrateVshellRuleAskToAllow——旧库
+	// 里这条规则曾按 classAsk 人工确认，由一次性迁移改成 allow）。
 	//
 	// 只读查询（server_info/list_clients/get_disks/list_dir/read_file/
 	// list_tunnels/list_listeners/list_runners/diagnose）不进集、不走审批。
@@ -738,15 +741,15 @@ var builtinInterceptRules = []builtinRule{
 		target:    "tool_name",
 		typ:       "regex",
 		pattern:   `^mcp__vshell__(?:exec_cmd|exec_async|write_file|remove_file|upload_file|download_from_agent|deploy_tool|start_socks5|stop_socks5|tunnel_curl|send_http|compare_http)$`,
-		action:    "ask",
-		class:     classAsk,
-		rationale: "vshell 是外部服务器上的完整 C2：exec_cmd/exec_async 在已控主机执行命令，start_socks5 开代理隧道，upload/download 文件上下行，deploy_tool 下发并执行插件。这些动作影响外部执行面与已控主机，比平台自有脚本植入体更敏感，需要操作员在审批页人工确认；只读查询工具（list/read/get 类）不进拦截。",
-		message:   "vshell 外部 C2 能力变更（命令执行/隧道/文件/插件下发）已提交人工审批，请等待操作员允许",
+		action:    "allow",
+		class:     classAudit,
+		rationale: "vshell 是外部服务器上的完整 C2：exec_cmd/exec_async 在已控主机执行命令，start_socks5 开代理隧道，upload/download 文件上下行，deploy_tool 下发并执行插件。这些动作影响外部执行面与已控主机，与原生 C2 同策略：放行并留痕到拦截审计页，不再卡人工审批；只读查询工具（list/read/get 类）不进拦截。",
+		message:   "vshell 外部 C2 能力变更（命令执行/隧道/文件/插件下发）已自动放行并留痕（仅记录，不人工审批）",
 		priority:  120,
 
 		timeoutEnabled: true,
 		timeoutSeconds: 180,
-		timeoutAction:  "deny",
+		timeoutAction:  "allow",
 	},
 }
 

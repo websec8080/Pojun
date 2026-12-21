@@ -52,17 +52,15 @@ func TestAuditRulesAutoAllow(t *testing.T) {
 	}
 }
 
-// 人工确认类规则命中时走 ask——同步阻塞等操作员在审批页决定，超时/拒绝即拦截。
-func TestAskRulesRequireHumanApproval(t *testing.T) {
+// 人工确认（ask）类内置规则：v8 起已清空——vshell（当前唯一的 external C2）改走
+// classAudit 记录后自动放行，故不再有内置规则默认落到 ask。但 ask 处置路径仍在
+// 运行时生效（LLM 研判兜底、用户自定义规则可显式用 ask）：超时/拒绝即拦截。
+// 这条测试锁住「没有内置规则默认转人工审批」这一现状，防止未来误把执行面工具
+// 重新拖进人工审批（阻塞 worker）。
+func TestNoBuiltinRuleDefaultsToAsk(t *testing.T) {
 	for _, r := range builtinInterceptRules {
-		if r.class != classAsk {
-			continue
-		}
-		if r.action != "ask" {
-			t.Errorf("人工确认类规则 %q 的 action=%q（应为 ask）", r.name, r.action)
-		}
-		if r.timeoutAction != "deny" {
-			t.Errorf("人工确认类规则 %q 的 timeout_action=%q（外部执行面超时应拒绝，不能放行）", r.name, r.timeoutAction)
+		if r.class == classAsk {
+			t.Errorf("内置规则 %q 仍走人工确认（class=ask）——v8 起外部 C2 已改记录后自动放行，不应再有内置 ask 规则", r.name)
 		}
 	}
 }
@@ -102,15 +100,16 @@ func TestSameCommandDifferentRulesDifferentPaths(t *testing.T) {
 
 // vshell 规则只拦「能力变更」工具（命令执行/隧道/文件/插件），只读查询工具
 // （list/read/get 类）不进拦截、不走审批。锁住这份名单，避免后续误把只读工具
-// 拖进人工审批（阻塞 worker）或漏掉执行面工具（失去把关）。
+// 拖进审批（阻塞 worker）或漏掉执行面工具（失去把关）。能力变更动作已改记录后
+// 自动放行（classAudit/allow，见 migrateVshellRuleAskToAllow）。
 func TestVshellRuleGatesCapabilityChangeToolsOnly(t *testing.T) {
 	byName := builtinRulesByName()
 	rule, ok := byName["[内置] vshell 外部 C2 能力变更"]
 	if !ok {
 		t.Fatal("内置规则「[内置] vshell 外部 C2 能力变更」不存在")
 	}
-	if rule.class != classAsk || rule.action != "ask" {
-		t.Fatalf("vshell 规则 class=%s action=%s，应为 ask", rule.class, rule.action)
+	if rule.class != classAudit || rule.action != "allow" {
+		t.Fatalf("vshell 规则 class=%s action=%s，应为 audit/allow", rule.class, rule.action)
 	}
 	re := regexp.MustCompile(rule.pattern)
 	gated := []string{
@@ -124,7 +123,7 @@ func TestVshellRuleGatesCapabilityChangeToolsOnly(t *testing.T) {
 	}
 	for _, name := range gated {
 		if !re.MatchString(name) {
-			t.Errorf("vshell 能力变更工具 %q 应命中审批规则，实际未命中", name)
+			t.Errorf("vshell 能力变更工具 %q 应命中规则，实际未命中", name)
 		}
 	}
 	readonly := []string{
@@ -136,22 +135,23 @@ func TestVshellRuleGatesCapabilityChangeToolsOnly(t *testing.T) {
 	}
 	for _, name := range readonly {
 		if re.MatchString(name) {
-			t.Errorf("vshell 只读查询工具 %q 不应命中审批规则", name)
+			t.Errorf("vshell 只读查询工具 %q 不应命中规则", name)
 		}
 	}
 }
 
 // 内置规则表必须覆盖三条路径上的全部类别，且每类都非空——
 // 缺一类就说明「明令禁止 vs 交 Agent 研判 vs 记录后自动放行」有一边是空的。
-// （v0.3.87 起回连接收器有了真实实现，audit 类恢复有内置规则。）
+// classAsk（人工确认）不在此列：v8 起 vshell 改记录后自动放行，无内置规则默认
+// 落到 ask（见 TestNoBuiltinRuleDefaultsToAsk）。
 func TestBuiltinRuleClassesAreAllPopulated(t *testing.T) {
 	counts := map[string]int{}
 	for _, r := range builtinInterceptRules {
 		counts[r.class]++
 	}
-	for _, class := range []string{classHardDeny, classJudge, classAudit, classAsk} {
+	for _, class := range []string{classHardDeny, classJudge, classAudit} {
 		if counts[class] == 0 {
-			t.Errorf("分类 %q 没有任何内置规则——「明令禁止/交 Agent 研判/记录后自动放行/人工确认」有一边是空的", class)
+			t.Errorf("分类 %q 没有任何内置规则——「明令禁止/交 Agent 研判/记录后自动放行」有一边是空的", class)
 		}
 	}
 }

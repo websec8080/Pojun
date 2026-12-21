@@ -55,7 +55,8 @@ func TestSeededBuiltinRulesLandInDatabase(t *testing.T) {
 		}
 	}
 
-	// 明令禁止 / 研判 / 记录后自动放行 / 人工确认四类在库里都要有实际条目。
+	// 明令禁止 / 研判 / 记录后自动放行三类在库里都要有实际条目。
+	// 人工确认（classAsk）不在其列：v8 起 vshell 改记录后自动放行，无内置规则落 ask。
 	counts := map[string]int{}
 	for _, r := range rules {
 		for _, def := range builtinInterceptRules {
@@ -65,7 +66,7 @@ func TestSeededBuiltinRulesLandInDatabase(t *testing.T) {
 			}
 		}
 	}
-	for _, class := range []string{classHardDeny, classJudge, classAudit, classAsk} {
+	for _, class := range []string{classHardDeny, classJudge, classAudit} {
 		if counts[class] == 0 {
 			t.Errorf("库里没有分类 %q 的内置规则", class)
 		}
@@ -101,3 +102,39 @@ func TestListenerRuleRepairedOnUpgrade(t *testing.T) {
 		t.Fatalf("listener 规则 action=%q，应为 allow", action)
 	}
 }
+
+// 升级路径回归：vshell 规则从「人工确认（ask）」一次性迁移到「记录后自动放行
+// （allow）」。模拟升级前库：规则回滚到旧 ask 指纹 + 清迁移 flag → 跑迁移 →
+// 断言 action/message/timeout_action 都收敛到新 seed 的最终态。
+func TestVshellRuleMigratedToAllowOnUpgrade(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	const name = "[内置] vshell 外部 C2 能力变更"
+	if _, err := d.Exec(`UPDATE intercept_rules SET action='ask', timeout_enabled=true, timeout_seconds=180, timeout_action='deny' WHERE name=$1`, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteSetting("intercept_vshell_rule_ask_to_allow_v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.migrateVshellRuleAskToAllow(); err != nil {
+		t.Fatal(err)
+	}
+	var action, message, timeoutAction string
+	if err := d.QueryRow(`SELECT action, message, timeout_action FROM intercept_rules WHERE name=$1`, name).Scan(&action, &message, &timeoutAction); err != nil {
+		t.Fatalf("迁移后 vshell 规则应存在: %v", err)
+	}
+	if action != "allow" {
+		t.Fatalf("迁移后 vshell 规则 action=%q，应为 allow", action)
+	}
+	if timeoutAction != "allow" {
+		t.Fatalf("迁移后 vshell 规则 timeout_action=%q，应为 allow", timeoutAction)
+	}
+	if message == "" {
+		t.Fatal("迁移后 vshell 规则 message 为空")
+	}
+}
+

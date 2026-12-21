@@ -721,7 +721,7 @@ export default function MCPPage() {
               </div>
             </div>
             <span className="text-muted-foreground text-xs">
-              命令/文件/隧道等能力变更操作会经内置审批规则「[内置] vshell 外部 C2 能力变更」转人工确认；只读查询（列表/读取）直接放行。
+              命令/文件/隧道等能力变更操作会经内置规则「[内置] vshell 外部 C2 能力变更」记录后自动放行并留痕到拦截审计页；只读查询（列表/读取）直接放行。
             </span>
             <div className="flex items-center gap-3">
               <Button type="button" variant="outline" onClick={() => void testVshell()} disabled={vshellTesting}>
