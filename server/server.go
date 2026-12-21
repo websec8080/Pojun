@@ -1403,6 +1403,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/mcp/{id}/refresh", s.pgRefreshMCP)
 	// FOFA 连接测试（issue 式易用性：MCP 抽屉 FOFA 卡一键探测主号/备用 key）。
 	mux.HandleFunc("POST /api/mcp/fofa/test", s.testFOFAConfig)
+	// Vshell 外部 C2 连接测试（登录 + 面板信息，供 MCP 抽屉 vshell 卡一键探测）。
+	mux.HandleFunc("POST /api/mcp/vshell/test", s.testVshellConfig)
 	// 资产同步 — ScopeSentry 数据源
 	mux.HandleFunc("GET /api/sync/scopesentry/status", s.syncSSStatus)
 	mux.HandleFunc("POST /api/sync/scopesentry/datasource", s.syncSSDatasource)

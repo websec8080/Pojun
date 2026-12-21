@@ -52,6 +52,21 @@ func TestAuditRulesAutoAllow(t *testing.T) {
 	}
 }
 
+// 人工确认类规则命中时走 ask——同步阻塞等操作员在审批页决定，超时/拒绝即拦截。
+func TestAskRulesRequireHumanApproval(t *testing.T) {
+	for _, r := range builtinInterceptRules {
+		if r.class != classAsk {
+			continue
+		}
+		if r.action != "ask" {
+			t.Errorf("人工确认类规则 %q 的 action=%q（应为 ask）", r.name, r.action)
+		}
+		if r.timeoutAction != "deny" {
+			t.Errorf("人工确认类规则 %q 的 timeout_action=%q（外部执行面超时应拒绝，不能放行）", r.name, r.timeoutAction)
+		}
+	}
+}
+
 // 关键行为断言：同一条命令，命中「明令禁止」类规则时被拒；命中「研判」类
 // 规则时走模型——这正是用户要的「哪些明令禁止、哪些交给 Agent 研判」。
 func TestSameCommandDifferentRulesDifferentPaths(t *testing.T) {
@@ -85,6 +100,47 @@ func TestSameCommandDifferentRulesDifferentPaths(t *testing.T) {
 	}
 }
 
+// vshell 规则只拦「能力变更」工具（命令执行/隧道/文件/插件），只读查询工具
+// （list/read/get 类）不进拦截、不走审批。锁住这份名单，避免后续误把只读工具
+// 拖进人工审批（阻塞 worker）或漏掉执行面工具（失去把关）。
+func TestVshellRuleGatesCapabilityChangeToolsOnly(t *testing.T) {
+	byName := builtinRulesByName()
+	rule, ok := byName["[内置] vshell 外部 C2 能力变更"]
+	if !ok {
+		t.Fatal("内置规则「[内置] vshell 外部 C2 能力变更」不存在")
+	}
+	if rule.class != classAsk || rule.action != "ask" {
+		t.Fatalf("vshell 规则 class=%s action=%s，应为 ask", rule.class, rule.action)
+	}
+	re := regexp.MustCompile(rule.pattern)
+	gated := []string{
+		"mcp__vshell__exec_cmd", "mcp__vshell__exec_async",
+		"mcp__vshell__write_file", "mcp__vshell__remove_file",
+		"mcp__vshell__upload_file", "mcp__vshell__download_from_agent",
+		"mcp__vshell__deploy_tool",
+		"mcp__vshell__start_socks5", "mcp__vshell__stop_socks5",
+		"mcp__vshell__tunnel_curl",
+		"mcp__vshell__send_http", "mcp__vshell__compare_http",
+	}
+	for _, name := range gated {
+		if !re.MatchString(name) {
+			t.Errorf("vshell 能力变更工具 %q 应命中审批规则，实际未命中", name)
+		}
+	}
+	readonly := []string{
+		"mcp__vshell__server_info", "mcp__vshell__list_clients",
+		"mcp__vshell__get_disks", "mcp__vshell__list_dir",
+		"mcp__vshell__read_file", "mcp__vshell__list_tunnels",
+		"mcp__vshell__list_listeners", "mcp__vshell__list_runners",
+		"mcp__vshell__diagnose",
+	}
+	for _, name := range readonly {
+		if re.MatchString(name) {
+			t.Errorf("vshell 只读查询工具 %q 不应命中审批规则", name)
+		}
+	}
+}
+
 // 内置规则表必须覆盖三条路径上的全部类别，且每类都非空——
 // 缺一类就说明「明令禁止 vs 交 Agent 研判 vs 记录后自动放行」有一边是空的。
 // （v0.3.87 起回连接收器有了真实实现，audit 类恢复有内置规则。）
@@ -93,9 +149,9 @@ func TestBuiltinRuleClassesAreAllPopulated(t *testing.T) {
 	for _, r := range builtinInterceptRules {
 		counts[r.class]++
 	}
-	for _, class := range []string{classHardDeny, classJudge, classAudit} {
+	for _, class := range []string{classHardDeny, classJudge, classAudit, classAsk} {
 		if counts[class] == 0 {
-			t.Errorf("分类 %q 没有任何内置规则——「明令禁止/交 Agent 研判/记录后自动放行」有一边是空的", class)
+			t.Errorf("分类 %q 没有任何内置规则——「明令禁止/交 Agent 研判/记录后自动放行/人工确认」有一边是空的", class)
 		}
 	}
 }

@@ -58,6 +58,12 @@ const (
 	// 占用平台资源（开监听端口、生成植入体、下发命令）。这类操作放行并留痕
 	// 到拦截审计页，不再卡人工审批。
 	classAudit = "audit"
+
+	// classAsk 是「人工确认」：能力边界变更，但作用面在**外部 C2**——不是平台
+	// 自有的脚本植入体（那类走 classAudit 自动放行），而是接在别的服务器上、
+	// 带可交互会话/代理隧道/文件上下行的完整 C2。这类操作同步阻塞等操作员在
+	// 审批页点允许，超时或拒绝即拦截（外部执行面超时不能自动放行）。
+	classAsk = "ask"
 )
 
 // builtinRule 是内置规则的一条声明。
@@ -72,8 +78,8 @@ type builtinRule struct {
 	pattern string
 	// action 是落库的动作：deny | ask | judge。
 	action string
-	// class 是分类（classHardDeny / classJudge / classAudit），决定 action 的
-	// 语义来源与判定依据。
+	// class 是分类（classHardDeny / classJudge / classAudit / classAsk），
+	// 决定 action 的语义来源与判定依据。
 	class string
 	// rationale 说明「为什么是这一类」——这是分类的凭据，改动分类时必须
 	// 同步更新。
@@ -715,6 +721,32 @@ var builtinInterceptRules = []builtinRule{
 		timeoutEnabled: true,
 		timeoutSeconds: judgeTimeoutSeconds,
 		timeoutAction:  judgeTimeoutActionAllow,
+	},
+
+	// ── 人工确认：外部 C2（Vshell）能力变更操作 ─────────────────────────
+	//
+	// vshell 是接在**别的服务器**上的完整 C2（Viper 系），与平台自有脚本植入体
+	// （原生 C2，走 classAudit 自动放行）不同：它有可交互终端、SOCKS5 代理隧道、
+	// 文件上下行、插件下发。这些能力变更动作同步阻塞等操作员审批，超时/拒绝即
+	// 拦截——外部执行面不能像平台自身端口那样自动放行。
+	//
+	// 只读查询（server_info/list_clients/get_disks/list_dir/read_file/
+	// list_tunnels/list_listeners/list_runners/diagnose）不进集、不走审批。
+	{
+		name:      "[内置] vshell 外部 C2 能力变更",
+		seedBatch: "v8",
+		target:    "tool_name",
+		typ:       "regex",
+		pattern:   `^mcp__vshell__(?:exec_cmd|exec_async|write_file|remove_file|upload_file|download_from_agent|deploy_tool|start_socks5|stop_socks5|tunnel_curl|send_http|compare_http)$`,
+		action:    "ask",
+		class:     classAsk,
+		rationale: "vshell 是外部服务器上的完整 C2：exec_cmd/exec_async 在已控主机执行命令，start_socks5 开代理隧道，upload/download 文件上下行，deploy_tool 下发并执行插件。这些动作影响外部执行面与已控主机，比平台自有脚本植入体更敏感，需要操作员在审批页人工确认；只读查询工具（list/read/get 类）不进拦截。",
+		message:   "vshell 外部 C2 能力变更（命令执行/隧道/文件/插件下发）已提交人工审批，请等待操作员允许",
+		priority:  120,
+
+		timeoutEnabled: true,
+		timeoutSeconds: 180,
+		timeoutAction:  "deny",
 	},
 }
 

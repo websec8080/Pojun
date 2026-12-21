@@ -1609,6 +1609,8 @@ export const api = {
   // 厂商知识层（v0.4.91）：预设清单 / 模型元数据推断 / 连通分诊 / 地址归一与探测
     testFofa: (body: { base_url?: string; email?: string; key?: string; keys?: string }) =>
     post<{ ok: boolean; error?: string; count?: number; endpoint?: string; http_status?: number }>("/mcp/fofa/test", body),
+  testVshell: (body: { url?: string; username?: string; password?: string }) =>
+    post<{ ok: boolean; error?: string; url?: string; version?: string; client_online?: number; client_total?: number }>("/mcp/vshell/test", body),
 llmPresets: () => get<{ presets: LLMPreset[] }>("/llm/presets"),
   llmModelMeta: (model: string, format = "") =>
     get<LLMModelMeta>(

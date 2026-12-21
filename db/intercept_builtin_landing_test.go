@@ -55,7 +55,7 @@ func TestSeededBuiltinRulesLandInDatabase(t *testing.T) {
 		}
 	}
 
-	// 明令禁止 / 研判 / 记录后自动放行三类在库里都要有实际条目（v0.3.87 起 audit 恢复）。
+	// 明令禁止 / 研判 / 记录后自动放行 / 人工确认四类在库里都要有实际条目。
 	counts := map[string]int{}
 	for _, r := range rules {
 		for _, def := range builtinInterceptRules {
@@ -65,13 +65,13 @@ func TestSeededBuiltinRulesLandInDatabase(t *testing.T) {
 			}
 		}
 	}
-	for _, class := range []string{classHardDeny, classJudge, classAudit} {
+	for _, class := range []string{classHardDeny, classJudge, classAudit, classAsk} {
 		if counts[class] == 0 {
 			t.Errorf("库里没有分类 %q 的内置规则", class)
 		}
 	}
-	t.Logf("落库的内置规则分类统计: 明令禁止=%d 研判=%d 记录后自动放行=%d",
-		counts[classHardDeny], counts[classJudge], counts[classAudit])
+	t.Logf("落库的内置规则分类统计: 明令禁止=%d 研判=%d 记录后自动放行=%d 人工确认=%d",
+		counts[classHardDeny], counts[classJudge], counts[classAudit], counts[classAsk])
 }
 
 // 升级路径回归：v0.3.86 全新装（v4 flag 已置、规则已从目录移除）→ v0.3.87

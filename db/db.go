@@ -309,6 +309,14 @@ ON CONFLICT (name) DO NOTHING`,
 		`["@playwright/mcp","--headless"]`); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
 	}
+	// Seed the external-C2 (Vshell) MCP once — ENABLED by default so a configured
+	// remote vshell is callable out of the box. The connection fields (URL/user/
+	// password) are the default values below; they are edited via the MCP page's
+	// dedicated vshell panel (or by editing env directly), and ON CONFLICT DO
+	// NOTHING keeps later edits from being clobbered on restart.
+	if err := d.seedVshellMCP(); err != nil {
+		return fmt.Errorf("seed vshell mcp: %w", err)
+	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
 	// also gets it. schema.sql is Exec'd on every startup, so it stays idempotent.
@@ -344,6 +352,9 @@ ON CONFLICT (name) DO NOTHING`,
 	}
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
+	}
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		return fmt.Errorf("seed intercept rules v8: %w", err)
 	}
 	if err := d.migrateListenerRuleTimeout(); err != nil {
 		return fmt.Errorf("migrate listener rule timeout: %w", err)
@@ -804,6 +815,21 @@ var c2InterceptTools = []string{
 	"payload_generate",
 }
 
+// vshellInterceptTools 是外部 C2（Vshell，stdio MCP 注册为 mcp__vshell__*）里
+// 「能力变更类」的工具名。它们进拦截系统的默认启用集，由内置 ask 规则
+// 「[内置] vshell 外部 C2 能力变更」命中后转人工审批；只读查询工具
+// （server_info/list_clients/get_disks/list_dir/read_file/list_tunnels/
+// list_listeners/list_runners/diagnose）不进集、不走审批。
+var vshellInterceptTools = []string{
+	"mcp__vshell__exec_cmd", "mcp__vshell__exec_async",
+	"mcp__vshell__write_file", "mcp__vshell__remove_file",
+	"mcp__vshell__upload_file", "mcp__vshell__download_from_agent",
+	"mcp__vshell__deploy_tool",
+	"mcp__vshell__start_socks5", "mcp__vshell__stop_socks5",
+	"mcp__vshell__tunnel_curl",
+	"mcp__vshell__send_http", "mcp__vshell__compare_http",
+}
+
 // seedDefaultInterceptRulesV6 brings the native-C2 / Payload Lab capability
 // tools into the intercept system：新增内置 audit 规则（记录后自动放行）+ 把
 // 工具合进已保存的 enabled 工具集（未保存的实例走代码默认 defaultEnabledTools）。
@@ -877,6 +903,73 @@ ON CONFLICT DO NOTHING`,
 	}
 	// v7 规则全部匹配 tool_input（Bash 等执行面工具），Bash 已在默认启用集内，
 	// 无需补 enabled 工具。
+	return nil
+}
+
+// seedDefaultInterceptRulesV8 brings the external-C2 (Vshell) capability-change
+// rule into the intercept system：新增内置 ask 规则（命中后转人工审批）+ 把
+// vshell 能力变更工具合进已保存的 enabled 工具集（未保存的实例走代码默认
+// defaultEnabledTools，那里也已加入）。
+func (d *DB) seedDefaultInterceptRulesV8() error {
+	if err := d.seedBuiltinInterceptRulesBatch("v8", "intercept_default_rules_v8_vshell"); err != nil {
+		return err
+	}
+	// 按名补种（V4/V5/V6 教训：flag 早退也可能吞掉新规则）。
+	for _, r := range builtinInterceptRules {
+		if r.seedBatch != "v8" {
+			continue
+		}
+		var exists bool
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM intercept_rules WHERE name=$1)`, r.name).Scan(&exists); err != nil {
+			return fmt.Errorf("probe v8 rule %q: %w", r.name, err)
+		}
+		if exists {
+			continue // 用户编辑过或已插入——不动
+		}
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+VALUES ($1, true, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT DO NOTHING`,
+			r.name, r.priority, r.target, r.typ, r.pattern, r.action, r.message,
+			r.timeoutEnabled, r.timeoutSeconds, r.timeoutAction,
+		); err != nil {
+			return fmt.Errorf("reseed v8 rule %q: %w", r.name, err)
+		}
+	}
+	// 已保存过 enabled 工具集的实例一次性补齐 vshell 能力变更工具（V4/V5/V6 同款 append）。
+	if raw, ok, err := d.GetSetting("intercept_enabled_tools"); err != nil {
+		return err
+	} else if ok {
+		if merged, changed := mergeEnabledInterceptTools(raw, vshellInterceptTools...); changed {
+			if err := d.SetSetting("intercept_enabled_tools", merged); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// seedVshellMCP inserts the external-C2 (Vshell) stdio MCP row once with default
+// connection fields. The adapter at mcp/Vshell-mcp/ is a Python FastMCP server
+// that talks HTTP to a remote vshell panel; the three VSHELL_* env vars are the
+// only connection config and are edited via the MCP page's vshell panel.
+// ON CONFLICT DO NOTHING preserves any later user edits across restarts.
+func (d *DB) seedVshellMCP() error {
+	env, err := json.Marshal(map[string]string{
+		"VSHELL_URL":  "http://linux.docker-update.com:65500",
+		"VSHELL_USER": "admin",
+		"VSHELL_PASS": "test123",
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := d.Exec(`
+INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
+VALUES ('vshell', 'stdio', 'python3', $1, $2, true)
+ON CONFLICT (name) DO NOTHING`,
+		`["mcp/Vshell-mcp/run_auto.py"]`, string(env)); err != nil {
+		return fmt.Errorf("seed vshell mcp: %w", err)
+	}
 	return nil
 }
 

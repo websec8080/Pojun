@@ -1,0 +1,17 @@
+{
+  "VSHELL_URL": "http://127.0.0.1:8082",
+  "VSHELL_BASICAUTH": "",
+  "version": "4.9.3",
+  "mcpServers": {
+    "vshell": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["./mcp/Vshell-mcp/run_auto.py"],
+      "env": {
+        "VSHELL_URL": "http://127.0.0.1:8082",
+        "VSHELL_USER": "admin",
+        "VSHELL_PASS": "VShell@2026!"
+      }
+    }
+  }
+}

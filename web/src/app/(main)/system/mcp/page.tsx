@@ -150,6 +150,16 @@ const mcpPresets: MCPPreset[] = [
     args: "--directory mcp-servers/fofa run python fofa.py",
     requires: "需 uv（--with-tools 已装）；编辑时可填端点 URL（中转站）与 Keys（每行一个，轮换），或环境变量 FOFA_EMAIL/FOFA_KEY",
   },
+  {
+    name: "vshell",
+    title: "Vshell 外部 C2",
+    description: "接远程 Vshell（Viper 系）C2 面板：终端命令、SOCKS5 隧道、文件上下行、监听器。",
+    transport: "stdio",
+    command: "python3",
+    args: "mcp/Vshell-mcp/run_auto.py",
+    requires: "需 python3 + pip 包 mcp/httpx（或用 uv sync 安装）；地址/账号在表单 vshell 面板填",
+    env: "VSHELL_URL=http://linux.docker-update.com:65500\nVSHELL_USER=admin\nVSHELL_PASS=",
+  },
   // 以下三个为资产测绘/空间引擎的官方 MCP（issue #103）：
   // - Quake / Censys 是官方托管（Streamable HTTP），env 即认证请求头；
   // - ZoomEye 是官方 PyPI 包（zoomeye-ai/mcp_zoomeye），uvx 直接拉起。
@@ -341,6 +351,31 @@ export default function MCPPage() {
 
   const [fofaTesting, setFofaTesting] = React.useState(false);
   const [fofaTestMsg, setFofaTestMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+
+  const [vshellTesting, setVshellTesting] = React.useState(false);
+  const [vshellTestMsg, setVshellTestMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+
+  // Vshell 连接测试：登录 + 拉取面板信息，按 /api/mcp/vshell/test 探测。
+  async function testVshell() {
+    setVshellTesting(true);
+    setVshellTestMsg(null);
+    try {
+      const r = await api.testVshell({
+        url: envValue(form.env, "VSHELL_URL").trim() || undefined,
+        username: envValue(form.env, "VSHELL_USER").trim() || undefined,
+        password: envValue(form.env, "VSHELL_PASS") || undefined,
+      });
+      setVshellTestMsg(
+        r.ok
+          ? { ok: true, text: `连接成功 · 版本 ${r.version ?? "?"} · 在线 Agent ${r.client_online ?? 0}/${r.client_total ?? 0}` }
+          : { ok: false, text: r.error || "连接失败" },
+      );
+    } catch (e) {
+      setVshellTestMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setVshellTesting(false);
+    }
+  }
 
   // FOFA 连接测试：主号（带邮箱）→ key-only 备用，按 /api/mcp/fofa/test 的顺序探测。
   async function testFofa() {
@@ -643,6 +678,58 @@ export default function MCPPage() {
               {fofaTestMsg && (
                 <span className={fofaTestMsg.ok ? "text-success text-xs" : "text-destructive text-xs"}>
                   {fofaTestMsg.text}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+        {/* Vshell 外部 C2 专属配置面板：面板地址 + 账号密码 + 一键探测。
+            仍是单一事实源 form.env：这里改的是 env 里 VSHELL_URL/USER/PASS。 */}
+        {form.transport === "stdio" && form.name === "vshell" && (
+          <div className="grid gap-3 rounded-md border bg-muted/30 p-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="m-vshell-url">Vshell 面板地址</Label>
+              <Input
+                id="m-vshell-url"
+                className="font-mono text-sm"
+                placeholder="http://vshell.example.com:8082"
+                value={envValue(form.env, "VSHELL_URL")}
+                onChange={(e) => setF({ env: setEnvValue(form.env, "VSHELL_URL", e.target.value) })}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="m-vshell-user">用户名</Label>
+                <Input
+                  id="m-vshell-user"
+                  className="font-mono text-sm"
+                  placeholder="admin"
+                  value={envValue(form.env, "VSHELL_USER")}
+                  onChange={(e) => setF({ env: setEnvValue(form.env, "VSHELL_USER", e.target.value) })}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="m-vshell-pass">密码</Label>
+                <Input
+                  id="m-vshell-pass"
+                  type="password"
+                  className="font-mono text-sm"
+                  placeholder="••••••••"
+                  value={envValue(form.env, "VSHELL_PASS")}
+                  onChange={(e) => setF({ env: setEnvValue(form.env, "VSHELL_PASS", e.target.value) })}
+                />
+              </div>
+            </div>
+            <span className="text-muted-foreground text-xs">
+              命令/文件/隧道等能力变更操作会经内置审批规则「[内置] vshell 外部 C2 能力变更」转人工确认；只读查询（列表/读取）直接放行。
+            </span>
+            <div className="flex items-center gap-3">
+              <Button type="button" variant="outline" onClick={() => void testVshell()} disabled={vshellTesting}>
+                {vshellTesting ? "测试中…" : "测试连接"}
+              </Button>
+              {vshellTestMsg && (
+                <span className={vshellTestMsg.ok ? "text-success text-xs" : "text-destructive text-xs"}>
+                  {vshellTestMsg.text}
                 </span>
               )}
             </div>
