@@ -1327,6 +1327,9 @@ export interface Settings {
   // raw_http/race_http 直连开关（默认关）。关闭时这两个工具始终经记录代理出网，
   // 工具参数 direct:true 被忽略；开启后才允许 direct:true 绕过记录代理直连目标源。
   wire_allow_direct?: boolean;
+  // 存储型 XSS 测试载荷：操作员在设置页配置的自由文本。worker/pentest 测存储型
+  // XSS 时优先使用这段载荷原文；空=未配置（不注入提示词）。
+  stored_xss_payload?: string;
   // 装机代理(http/https/socks5)，用于宿主工具安装和程序更新等维护请求。
   // 设置为空时可由 POJUN_INSTALL_PROXY 提供。
   install_proxy?: string;

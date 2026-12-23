@@ -168,11 +168,16 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 		if builtinWordlistDir != "" {
 			wlist.Present, wlist.Reason, wlist.Text = true, "", builtinWordlistsGuidance()
 		}
+		storedXSS := conditional("stored_xss_payload", "存储型 XSS 载荷", "需在设置页配置存储型 XSS 载荷", "未配置存储型 XSS 载荷")
+		if t := storedXSSGuidance(); t != "" {
+			storedXSS.Present, storedXSS.Reason, storedXSS.Text = true, "", t
+		}
 		out := []PromptSegment{
 			traffic,
 			egress,
 			code("artifact_spec", "中间产物输出规约", workerArtifactSpec(runDir)),
 			wlist,
+			storedXSS,
 			code("scanner_first", "扫描器优先", scannerFirstGuidance),
 			code("tool_opsec", "工具特征统一", toolOpsecGuidance),
 			code("skill_routing", "技能路由", skillRoutingGuidance),
@@ -213,7 +218,11 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 		}
 		switch agentKey {
 		case "pentest":
-			out = append(out,
+			storedXSS := conditional("stored_xss_payload", "存储型 XSS 载荷", "需在设置页配置存储型 XSS 载荷", "未配置存储型 XSS 载荷")
+			if t := storedXSSGuidance(); t != "" {
+				storedXSS.Present, storedXSS.Reason, storedXSS.Text = true, "", t
+			}
+			out = append(out, storedXSS,
 				code("engagement_framing", "交战框定", engagementFraming),
 				code("impact_verification", "影响验证", impactVerificationGuidance),
 				code("impact_orchestration", "影响编排", impactOrchestrationGuidance),

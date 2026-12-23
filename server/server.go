@@ -4364,6 +4364,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"task_concurrency_enabled": concOn,    // 任务并发上限开关(默认关)
 		"task_concurrency_limit":   concLimit, // 同时运行任务上限(开启后默认5)
 		"wire_allow_direct":        s.m.WireDirectAllowed(), // raw_http/race_http 直连开关(默认关)
+		// 存储型 XSS 测试载荷：操作员配置的自由文本，worker/pentest 测存储型 XSS 时使用。空=未配置。
+		"stored_xss_payload": s.m.StoredXSSPayload(),
 		// 任务自动收尾（v0.5.0）：连续无新增 / 覆盖率达标 / 最大规划轮数。
 		"auto_finish_enabled":      af.Enabled,
 		"auto_finish_idle_rounds":  af.IdleRounds,
@@ -4501,6 +4503,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ConcurrencyLimit   *int  `json:"task_concurrency_limit"`
 		// raw_http/race_http 直连开关：null=不改。开启后工具参数 direct:true 才绕过出口代理。
 		WireDirect *bool `json:"wire_allow_direct"`
+		// 存储型 XSS 测试载荷：null=不改，空串=清空。worker/pentest 测存储型 XSS 时使用。
+		StoredXSSPayload *string `json:"stored_xss_payload"`
 		// 任务自动收尾（v0.5.0）：连续 N 轮零新增 / 覆盖率阈值 / 最大规划轮数。
 		AutoFinishEnabled    *bool `json:"auto_finish_enabled"`
 		AutoFinishIdleRounds *int  `json:"auto_finish_idle_rounds"`
@@ -4681,6 +4685,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.WireDirect != nil {
 		if err := s.m.SetWireDirect(*req.WireDirect); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.StoredXSSPayload != nil {
+		p := strings.TrimSpace(*req.StoredXSSPayload)
+		if len(p) > 2000 {
+			writeErr(w, 400, "stored_xss_payload 长度不能超过 2000 字符")
+			return
+		}
+		if err := s.m.SetStoredXSSPayload(p); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

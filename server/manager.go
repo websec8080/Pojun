@@ -558,6 +558,9 @@ const (
 	// raw_http/race_http 的「直连」开关。默认关闭——所有出站必须走记录代理；
 	// 开启后工具参数 direct:true 才真正绕过出口代理直连 origin（scope 仍软记账）。
 	settingWireDirect = "wire_allow_direct"
+	// 存储型 XSS 测试载荷：操作员在设置页配置的自由文本，worker/pentest 测存储型
+	// XSS 时注入提示词、优先使用。空=未配置（不注入）。
+	settingStoredXSSPayload = "stored_xss_payload"
 	// 实验功能:noa 模型驱动上下文压缩(norma v0.4.0)。默认关闭——开启后平台接入的四类
 	// agent(planner/worker/主 agent/对话)由 noa 接管上下文压缩,取代内置 compaction。
 	// 每 run 读一次,切换只影响之后启动的 run。
@@ -615,6 +618,18 @@ func (m *Manager) WireDirectAllowed() bool {
 // SetWireDirect persists the raw_http/race_http direct-egress toggle.
 func (m *Manager) SetWireDirect(allowed bool) error {
 	return m.pg.SetBool(settingWireDirect, allowed)
+}
+
+// StoredXSSPayload returns the operator-configured stored-XSS test payload
+// (empty when unset). Read per prompt build so a change applies to the next run.
+func (m *Manager) StoredXSSPayload() string {
+	v, _, _ := m.pg.GetSetting(settingStoredXSSPayload)
+	return strings.TrimSpace(v)
+}
+
+// SetStoredXSSPayload persists the stored-XSS test payload (empty clears it).
+func (m *Manager) SetStoredXSSPayload(p string) error {
+	return m.pg.SetSetting(settingStoredXSSPayload, strings.TrimSpace(p))
 }
 
 // Workers returns the configured concurrent work-agent count (default 3). Read
@@ -813,6 +828,8 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())
 	// raw_http/race_http 直连闸门：注入一次，工具执行时按需读当前开关（默认关）。
 	agent.SetWireDirectAllowed(m.WireDirectAllowed)
+	// 存储型 XSS 载荷：注入读取器，worker/pentest 装配提示词时按需读最新配置。
+	agent.SetStoredXSSPayload(m.StoredXSSPayload)
 	// 内置字典兜底：把 go:embed 的四个轻量字典落盘到 <data>/wordlists，并告知
 	// worker 提示词（无 /opt/SecLists 时按此路径引导目录/参数发现）。best-effort：
 	// 落盘失败只告警不阻断启动，提示词片段按落盘结果决定是否注入。
