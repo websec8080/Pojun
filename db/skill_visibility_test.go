@@ -98,6 +98,57 @@ func TestVulnHuntingVisibilityBound(t *testing.T) {
 	}
 }
 
+// redirector-operations 必须绑定给执行面 agent，并且用 mcps: 门控 redirector /
+// redirector-relay 两个 MCP 服务器——这样 agent 加载该 skill 时，redirector_*
+// 工具才会自动解锁（skill-gated deferred tools），无需手动在页面里逐个开可见性。
+func TestRedirectorSkillBoundAndGatesMCP(t *testing.T) {
+	agents, ok := builtinSkillVisibility["redirector-operations"]
+	if !ok {
+		t.Fatal("redirector-operations 没有可见性绑定——执行跳板没人会用")
+	}
+	has := func(k string) bool {
+		for _, a := range agents {
+			if a == k {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("worker") {
+		t.Error("redirector-operations 未绑给 worker——执行面拿不到 redirector_* 工具")
+	}
+	if !has("pentest") {
+		t.Error("redirector-operations 未绑给 pentest——独立渗透 agent 拿不到执行跳板")
+	}
+	skillDir := shippedSkillDir(t)
+	reg, err := skill.LoadDir(skillDir)
+	if err != nil {
+		t.Fatalf("加载 skill 目录失败: %v", err)
+	}
+	var mcps []string
+	for _, s := range reg.List() {
+		if s.Name == "redirector-operations" {
+			mcps = s.MCPs
+			break
+		}
+	}
+	if len(mcps) == 0 {
+		t.Fatal("redirector-operations 没有 mcps 门控——MCP 工具不会随 skill 解锁")
+	}
+	for _, want := range []string{"redirector", "redirector-relay"} {
+		found := false
+		for _, m := range mcps {
+			if m == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("redirector-operations 的 mcps 缺少 %q（实际 %v）", want, mcps)
+		}
+	}
+}
+
 // shippedSkillDir 定位仓库里的 skills/ 目录。
 //
 // 测试在 db 包里跑，而 skills/ 在仓库根——用相对路径往上找。

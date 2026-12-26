@@ -62,6 +62,54 @@ func testDSN(t *testing.T) string {
 	return dsn
 }
 
+// TestSeedRedirectorMCP verifies the redirector execution-hop MCP rows are seeded
+// (both direct + reverse-relay), disabled by default, and idempotent. Skips if PG
+// is unreachable. These rows are what the MCP page shows so the operator can fill
+// url + Authorization and enable — without them the redirector is undiscoverable.
+func TestSeedRedirectorMCP(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+	for _, name := range []string{"redirector", "redirector-relay"} {
+		d.Exec(`DELETE FROM mcp_servers WHERE name=$1`, name)
+		t.Cleanup(func() { d.Exec(`DELETE FROM mcp_servers WHERE name=$1`, name) })
+	}
+	if err := d.seedRedirectorMCP(); err != nil {
+		t.Fatalf("seedRedirectorMCP: %v", err)
+	}
+	if err := d.seedRedirectorMCP(); err != nil { // idempotent on re-run
+		t.Fatalf("seedRedirectorMCP (re-run): %v", err)
+	}
+	type row struct {
+		transport, url string
+		enabled        bool
+	}
+	got := map[string]row{}
+	for _, name := range []string{"redirector", "redirector-relay"} {
+		var r row
+		if err := d.QueryRow(`SELECT transport, COALESCE(url,''), enabled FROM mcp_servers WHERE name=$1`, name).
+			Scan(&r.transport, &r.url, &r.enabled); err != nil {
+			t.Fatalf("seed 后找不到 %s: %v", name, err)
+		}
+		got[name] = r
+	}
+	if r := got["redirector"]; r.transport != "http" || r.enabled || r.url != "http://127.0.0.1:8790/mcp" {
+		t.Errorf("redirector 行不对: %+v", r)
+	}
+	if r := got["redirector-relay"]; r.transport != "http" || r.enabled || r.url != "http://127.0.0.1:8791/mcp" {
+		t.Errorf("redirector-relay 行不对: %+v", r)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM mcp_servers WHERE name IN ('redirector','redirector-relay')`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("重跑 seed 后应仍是 2 行，得到 %d（幂等失败）", count)
+	}
+}
+
 // TestOpenSeed opens the live dev PG, applies schema, seeds, and verifies the
 // builtin agents + their variable catalog exist. Skips if PG is unreachable.
 func TestOpenSeed(t *testing.T) {

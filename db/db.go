@@ -317,6 +317,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedVshellMCP(); err != nil {
 		return fmt.Errorf("seed vshell mcp: %w", err)
 	}
+	if err := d.seedRedirectorMCP(); err != nil {
+		return fmt.Errorf("seed redirector mcp: %w", err)
+	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
 	// also gets it. schema.sql is Exec'd on every startup, so it stays idempotent.
@@ -484,6 +487,9 @@ var builtinSkillVisibility = map[string][]string{
 	"vulnerability-playbooks":  {"worker", "mainagent"},
 	"web-payloads-advanced":    {"worker", "mainagent"},
 	"cve-research-fingerprint": {"worker", "mainagent"},
+	// 执行跳板 / 反向隧道（redirector MCP，见 seedRedirectorMCP）：worker/pentest
+	// 用 redirector_* 工具从跳板机打目标，主 Agent 答疑/续接时也要能读用法。
+	"redirector-operations": {"worker", "mainagent", "pentest"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
@@ -984,6 +990,43 @@ VALUES ('vshell', 'stdio', 'python3', $1, $2, true)
 ON CONFLICT (name) DO NOTHING`,
 		`["mcp/Vshell-mcp/run_auto.py"]`, string(env)); err != nil {
 		return fmt.Errorf("seed vshell mcp: %w", err)
+	}
+	return nil
+}
+
+// seedRedirectorMCP inserts the two shipped redirector MCP rows (execution hop
+// in front of the target) once — both DISABLED by default because the redirector
+// host address and bearer token are engagement-specific and unknown at seed time.
+// The operator fills url + Authorization header in the MCP page and enables the
+// row. `redirector` is the direct agent (http → <host>:8790/mcp); `redirector-relay`
+// is the reverse long-poll relay (http → <relay>:8791/mcp + X-Redirector-Target).
+// The Python server itself ships in mcp-servers/redirector/ and runs on the hop.
+// ON CONFLICT DO NOTHING preserves later user edits across restarts.
+func (d *DB) seedRedirectorMCP() error {
+	directEnv, err := json.Marshal(map[string]string{"Authorization": "Bearer "})
+	if err != nil {
+		return err
+	}
+	if _, err := d.Exec(`
+INSERT INTO mcp_servers(name, transport, command, args, env, url, enabled)
+VALUES ('redirector', 'http', NULL, '[]', $1, $2, false)
+ON CONFLICT (name) DO NOTHING`,
+		string(directEnv), "http://127.0.0.1:8790/mcp"); err != nil {
+		return fmt.Errorf("seed redirector mcp (direct): %w", err)
+	}
+	relayEnv, err := json.Marshal(map[string]string{
+		"Authorization":       "Bearer ",
+		"X-Redirector-Target": "redirector-1",
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := d.Exec(`
+INSERT INTO mcp_servers(name, transport, command, args, env, url, enabled)
+VALUES ('redirector-relay', 'http', NULL, '[]', $1, $2, false)
+ON CONFLICT (name) DO NOTHING`,
+		string(relayEnv), "http://127.0.0.1:8791/mcp"); err != nil {
+		return fmt.Errorf("seed redirector mcp (relay): %w", err)
 	}
 	return nil
 }
