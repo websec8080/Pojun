@@ -472,6 +472,18 @@ var builtinSkillVisibility = map[string][]string{
 	"rea-binary-reversing":      {"pentest", "worker"},
 	"rea-app-behavior-analysis": {"planner", "pentest", "worker"},
 	"rea-vuln-verification":     {"pentest", "worker"},
+	// AD 细分家族 + 契约（从 artex-arsenal-kit 合并）：worker 执行时查手法，
+	// 主 Agent 答疑/给提示时也要能读——域渗透链路常需要主 Agent 直接续接。
+	"ad-recon-enum":           {"worker", "mainagent"},
+	"ad-credential-access":    {"worker", "mainagent"},
+	"ad-coercion-relay":       {"worker", "mainagent"},
+	"ad-adcs-escalation":      {"worker", "mainagent"},
+	"ad-acl-delegation-abuse": {"worker", "mainagent"},
+	"ad-engagement-contract":  {"worker", "mainagent"},
+	// 大部头 playbook 库（漏洞/载荷/CVE 指纹）：执行面查细节，主 Agent 可读。
+	"vulnerability-playbooks":  {"worker", "mainagent"},
+	"web-payloads-advanced":    {"worker", "mainagent"},
+	"cve-research-fingerprint": {"worker", "mainagent"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
