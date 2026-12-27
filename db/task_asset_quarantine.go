@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"fmt"
 	"net"
 	"strings"
@@ -223,4 +224,60 @@ func (s *AssetStore) AssetInApprovedScope(taskID, assetID int64) (allowed, hasSc
 
 func (t TaskAssetQuarantine) Describe() string {
 	return fmt.Sprintf("%s → %s", t.AssetLabel, t.Reason)
+}
+
+// PromoteQuarantineToScope 把一条隔离资产纳入测试范围：按资产身份推导最小范围
+// （subdomain 单主机 / ip 单主机 / root_domain 根域），source=manual 直接批准；
+// 无域名/IP 的资产（app 等）不落范围行，只挂回任务。成功后删除隔离条目。
+// scope 为 nil 表示该资产没有可判定的 host，只做了「挂回任务」。
+func (s *AssetStore) PromoteQuarantineToScope(taskID, qid int64) (scope *TaskScope, attached bool, err error) {
+	if taskID <= 0 || qid <= 0 {
+		return nil, false, fmt.Errorf("无效的 task/quarantine id")
+	}
+	var assetID int64
+	if err := s.db.QueryRow(`SELECT asset_id FROM task_asset_quarantine WHERE id=$1 AND task_id=$2`, qid, taskID).Scan(&assetID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, false, fmt.Errorf("隔离条目不存在")
+		}
+		return nil, false, err
+	}
+	assets, err := s.GetByIDs([]int64{assetID})
+	if err != nil {
+		return nil, false, err
+	}
+	if len(assets) == 0 || assets[0] == nil {
+		return nil, false, fmt.Errorf("资产不存在")
+	}
+	a := assets[0]
+
+	host := a.Domain
+	if host == "" {
+		host = a.IP
+	}
+	if host == "" && a.URL != "" {
+		host, _, _ = parseURL(normalizeURL(a.URL))
+	}
+	host = strings.TrimSpace(host)
+
+	if host != "" {
+		kind := "subdomain"
+		if a.Type == "root_domain" {
+			kind = "root_domain"
+		} else if net.ParseIP(host) != nil {
+			kind = "ip"
+		}
+		ts, aerr := s.AddAgentScope(taskID, kind, host, "由运营者从隔离区纳入范围", "manual")
+		if aerr != nil {
+			return nil, false, fmt.Errorf("加入范围失败: %w", aerr)
+		}
+		scope = &ts
+	}
+
+	if _, aerr := s.AttachAssetsToTask(taskID, []int64{assetID}, "运营者从隔离区纳入"); aerr != nil {
+		return scope, false, aerr
+	}
+	if _, derr := s.DeleteAssetQuarantine(taskID, qid); derr != nil {
+		return scope, true, derr
+	}
+	return scope, true, nil
 }

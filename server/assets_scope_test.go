@@ -457,3 +457,64 @@ func TestTaskQuarantineHTTP(t *testing.T) {
 		t.Fatalf("repeat delete status=%d", rec.Code)
 	}
 }
+
+// S1b：隔离资产一键纳入范围（promote）——范围行落 root_domain/manual/approved、
+// 资产挂回任务、隔离条目清空。
+func TestTaskQuarantinePromoteHTTP(t *testing.T) {
+	m, err := NewManager(tempDir(t), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v)", err)
+	}
+	defer m.Close()
+	task, err := m.CreateTaskWithOptions("quarantine promote", "goal", db.TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	taskID := mustTaskID(t, task.ID)
+	as := m.Assets()
+	domain := fmt.Sprintf("promote-%d.example", time.Now().UnixNano())
+	assetID, err := as.UpsertRootDomain(db.UpsertRootDomainReq{Domain: domain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as.AddAssetQuarantine(taskID, assetID, "insert_assets", "outside"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := as.ListAssetQuarantine(taskID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("quarantine setup rows=%d err=%v", len(rows), err)
+	}
+	s := &Server{m: m}
+	req := httptest.NewRequest(http.MethodPost, "/api/tasks/x/quarantine/y/scope", nil)
+	req.SetPathValue("id", i64s(taskID))
+	req.SetPathValue("qid", i64s(rows[0].ID))
+	rec := httptest.NewRecorder()
+	s.taskQuarantinePromote(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("promote status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// 隔离区清空
+	if rows, _ = as.ListAssetQuarantine(taskID); len(rows) != 0 {
+		t.Fatalf("quarantine not cleared: %d rows", len(rows))
+	}
+	// 范围多一条 root_domain/manual/approved
+	scopes, err := as.ListTaskScope(taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, sc := range scopes {
+		if sc.Kind == "root_domain" && sc.Domain == domain && sc.State == db.StateScopeApproved && sc.Source == "manual" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected approved manual root_domain scope %q, got %+v", domain, scopes)
+	}
+	// 资产挂回任务
+	var attached bool
+	if err := m.pg.QueryRow(`SELECT $1=ANY(task_ids) FROM assets WHERE id=$2`, taskID, assetID).Scan(&attached); err != nil || !attached {
+		t.Fatalf("asset %d not attached to task %d (attached=%v err=%v)", assetID, taskID, attached, err)
+	}
+}

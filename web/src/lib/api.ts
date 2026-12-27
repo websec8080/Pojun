@@ -672,6 +672,8 @@ export const api = {
   /** S1b：越界资产隔离区 */
   taskQuarantine: (id: string) => get<{ quarantine: TaskQuarantineRow[] }>(`/tasks/${id}/quarantine`),
   dismissTaskQuarantine: (id: string, qid: number) => del<{ ok: boolean }>(`/tasks/${id}/quarantine/${qid}`),
+  promoteTaskQuarantine: (id: string, qid: number) =>
+    post<{ scope: TaskScopeRow | null; attached: boolean }>(`/tasks/${id}/quarantine/${qid}/scope`, {}),
   // 某资产在本任务里关联的意图 / 事实 / 发现（覆盖图节点抽屉用）。
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 

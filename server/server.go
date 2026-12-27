@@ -1112,6 +1112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/scope/{sid}/reject", s.taskScopeReject)   // S1:拒绝申请(同值重申报错)
 	mux.HandleFunc("GET /api/tasks/{id}/quarantine", s.taskQuarantineList)         // S1b:范围外资产隔离区
 	mux.HandleFunc("DELETE /api/tasks/{id}/quarantine/{qid}", s.taskQuarantineDelete)
+	mux.HandleFunc("POST /api/tasks/{id}/quarantine/{qid}/scope", s.taskQuarantinePromote) // S1b:隔离资产一键纳入范围
 	mux.HandleFunc("GET /api/tasks/{id}/scope-violations", s.taskScopeViolations)  // S2:越界记账(最近记录+24h 计数)
 	mux.HandleFunc("GET /api/tasks/{id}/goals", s.listGoals)                       // 目标管理:列出本任务全部目标
 	mux.HandleFunc("POST /api/tasks/{id}/goals", s.addGoal)                        // 目标管理:人工新增目标(复活任务)
@@ -2784,6 +2785,36 @@ func (s *Server) taskQuarantineDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// taskQuarantinePromote 把一条隔离资产纳入测试范围（S1b 的正向出口）：运营者在
+// 隔离区判断「这条确属目标」后一键入范围，不必去范围页手动输入再重新登记。
+func (s *Server) taskQuarantinePromote(w http.ResponseWriter, r *http.Request) {
+	if rejectMalformedActionBody(w, r) {
+		return
+	}
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store 未启用")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	qid, err := strconv.ParseInt(r.PathValue("qid"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid quarantine id")
+		return
+	}
+	scope, attached, err := as.PromoteQuarantineToScope(taskID, qid)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"scope": scope, "attached": attached})
 }
 
 // taskScopeViolations 返回最近的越界记录与近 24 小时计数（S2 闸 4）。

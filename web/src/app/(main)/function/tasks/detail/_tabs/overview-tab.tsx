@@ -374,6 +374,17 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
+  const promoteQuarantine = async (row: TaskQuarantineRow) => {
+    setScopeErr("");
+    try {
+      await api.promoteTaskQuarantine(taskId, row.id);
+      setQuarantine((prev) => prev.filter((q) => q.id !== row.id));
+      await loadScope();
+    } catch (e) {
+      setScopeErr(e instanceof Error ? e.message : "加入范围失败");
+    }
+  };
+
   const reviewScope = async (row: TaskScopeRow, approve: boolean) => {
     setScopeBusy(true);
     setScopeErr("");
@@ -1022,7 +1033,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <span className="font-normal text-muted-foreground text-xs">（{quarantine.length} 条越界资产，未挂到本任务）</span>
             </CardTitle>
             <CardDescription>
-              这些资产只登记为全局资产，不参与本任务覆盖与派发。如确属目标，请先在「测试范围」申请并等待批准，再让 Agent 重新登记。
+              这些资产只登记为全局资产，不参与本任务覆盖与派发。如确属目标，点盾牌按钮直接纳入测试范围；否则点删除丢弃。
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-1.5">
@@ -1031,7 +1042,10 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">{q.asset_type}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-xs" title={q.reason}>{q.asset_label}</span>
                 <span className="shrink-0 text-muted-foreground text-xs">{q.tool}</span>
-                <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5" onClick={() => void dismissQuarantine(q)}>
+                <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5" title="加入测试范围" onClick={() => void promoteQuarantine(q)}>
+                  <ShieldCheckIcon className="size-3.5 text-success" />
+                </Button>
+                <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5" title="丢弃" onClick={() => void dismissQuarantine(q)}>
                   <Trash2Icon className="size-3.5 text-destructive" />
                 </Button>
               </div>
