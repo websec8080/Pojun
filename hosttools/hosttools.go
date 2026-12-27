@@ -14,6 +14,7 @@
 package hosttools
 
 import (
+	"encoding/json"
 	"log"
 	"os"
 	"os/exec"
@@ -448,12 +449,12 @@ chmod +x /opt/Responder/Responder.py
 	{Name: "sshuttle", Purpose: "SSH 隧道直连远端网段(路由级 pivot)", Kind: KindApt, Category: CatPivot,
 		Apt: "sshuttle", Dnf: "sshuttle"},
 
-	// notify：外带/回连数据接收（DNS/HTTP/TLS 多种通道）。
-	{Name: "notify", Purpose: "外带数据接收(DNS/HTTP/TLS 多通道)", Kind: KindGitHub, Category: CatOOB,
-		Repo: "projectdiscovery/notify", AssetTmpl: "notify_{ver}_linux_{arch}.zip"},
 	// interactsh-client：OOB 交互式探测的客户端（配合 nuclei 的 oob 模板）。
 	{Name: "interactsh-client", Bin: "interactsh-client", Purpose: "OOB 回连客户端(配合 nuclei 的 oob 模板)", Kind: KindGitHub, Category: CatOOB,
 		Repo: "projectdiscovery/interactsh", AssetTmpl: "interactsh-client_{ver}_linux_{arch}.zip"},
+	// notify：外带/回连数据接收（DNS/HTTP/TLS 多种通道）。
+	{Name: "notify", Purpose: "外带数据接收(DNS/HTTP/TLS 多通道)", Kind: KindGitHub, Category: CatOOB,
+		Repo: "projectdiscovery/notify", AssetTmpl: "notify_{ver}_linux_{arch}.zip"},
 	// netexec：SMB/Windows 协议横移（CrackMapExec 的现代替代）。
 	// 注意（2026-11 实测）：NetExec 商业化后把 PyPI 上的发行文件全部撤下
 	// （/simple/netexec 404），pip 配方必失败——体检会如实显示缺失；
@@ -663,29 +664,74 @@ func Inventory() []Tool {
 // 理由很实际：目录里现在有 30+ 个工具，模型只看到名字（chisel / dalfox /
 // feroxbuster…）根本判断不出该在什么场景调哪一个，只能瞎试或者干脆不用。
 // 带上用途后"派意图选手段以家底为准"才真正成立。
+//
+// 清单按 orderedAvailable 的「每类保底一个代表」顺序排，宿主工具越装越多时
+// 与 SummaryText 同预算从尾部截断，任何攻击面（含隧道/外带/通用）都不会整体消失。
 func Summary() map[string]any {
 	inv := Inventory()
 	avail := make([]string, 0, len(inv))
+	for _, t := range orderedAvailable(inv) {
+		if t.Purpose != "" {
+			avail = append(avail, t.Bin+": "+t.Purpose)
+		} else {
+			avail = append(avail, t.Bin)
+		}
+	}
 	missing := make([]string, 0, len(inv))
 	for _, t := range inv {
-		if t.Available {
-			if t.Purpose != "" {
-				avail = append(avail, t.Bin+": "+t.Purpose)
-			} else {
-				avail = append(avail, t.Bin)
-			}
-		} else {
+		if !t.Available {
 			// 缺失项只给名字——安装提示是给人看的（宿主环境页），模型既不能装
 			// 也不需要知道怎么装，给它 27 条安装命令只是每轮都在烧上下文。
 			missing = append(missing, t.Name)
 		}
 	}
-	return map[string]any{
+	const hint = "available 是本机 PATH 里可直接经 Bash 调用的工具，格式为「命令名: 用途」——派意图选手段时按用途挑，别只认得名字；missing 是本机没有的工具，不要臆测它们的存在。需要缺失工具时在意图/小结里向用户提示安装命令，不要自行安装。"
+	m := map[string]any{
 		"available": avail,
 		"missing":   missing,
-		"hint":      "available 是本机 PATH 里可直接经 Bash 调用的工具，格式为「命令名: 用途」——派意图选手段时按用途挑，别只认得名字；missing 是本机没有的工具，不要臆测它们的存在。需要缺失工具时在意图/小结里向用户提示安装命令，不要自行安装。",
+		"hint":      hint,
 	}
+	// 宿主工具越装越多，available 会无限膨胀——与 SummaryText 同预算，从尾部
+	// 丢完整条目；orderedAvailable 已把每类头一个工具排在前，截断只丢冗余项。
+	for len(avail) > 0 {
+		if b, err := json.Marshal(m); err == nil && len(b) <= SummaryTextBudget {
+			break
+		}
+		avail = avail[:len(avail)-1]
+		m["available"] = avail
+	}
+	return m
 }
+
+// orderedAvailable 返回可用工具按「每类保底一个代表」排序的扁平切片：
+// 第一遍每个非空 category 各取头一个（nmap/sqlmap/chisel/interactsh…都露脸），
+// 第二遍按 categoryOrder 顺序补上每类的其余工具。Summary 与 SummaryText 共用，
+// 从尾部截断时只会丢「保底代表之后」的冗余项，任何攻击面都不会整体消失。
+func orderedAvailable(inv []Tool) []Tool {
+	byCat := make(map[Category][]Tool, len(categoryOrder))
+	for _, t := range inv {
+		if t.Available {
+			byCat[t.Category] = append(byCat[t.Category], t)
+		}
+	}
+	out := make([]Tool, 0, len(inv))
+	for _, cat := range categoryOrder {
+		if g := byCat[cat]; len(g) > 0 {
+			out = append(out, g[0])
+		}
+	}
+	for _, cat := range categoryOrder {
+		if g := byCat[cat]; len(g) > 1 {
+			out = append(out, g[1:]...)
+		}
+	}
+	return out
+}
+
+// SummaryTextBudget 是宿主工具清单注入 prompt 的字节预算。清单每轮都进
+// worker/planner 的 system prompt，超预算白烧 token。SummaryText 按此预算
+// 截断（按 category 分组，保证每个攻击面都有代表），并提示未列出数量。
+const SummaryTextBudget = 4000
 
 // SummaryText 纯文本形态（提示词注入用）：一行一个可用工具，带用途。
 //
@@ -696,27 +742,50 @@ func Summary() map[string]any {
 //
 // 曾经这个函数定义了却没有调用方：工具清单只进了 planner 的唤醒提示，
 // 而真正动手的 worker 看不到它——于是新装的一批工具一次都没被用起来。
+//
+// 清单按 orderedAvailable 的「每类保底一个代表」顺序输出：先每个攻击面各出
+// 一个代表（nmap/sqlmap/chisel/interactsh…都露脸），再按类别顺序补其余。
+// 宿主工具越装越多时按 SummaryTextBudget 截断到完整条目，只丢保底之后的冗余项，
+// 而不是让 prompt 无限膨胀——测试锁住的就是这个预算。
 func SummaryText() string {
-	var b strings.Builder
-	avail := 0
-	for _, t := range Inventory() {
-		if !t.Available {
-			continue
-		}
-		avail++
-		if t.Purpose != "" {
-			b.WriteString("✓ " + t.Bin + " —— " + t.Purpose + "\n")
-		} else {
-			b.WriteString("✓ " + t.Bin + "\n")
-		}
-	}
-	if avail == 0 {
+	tools := orderedAvailable(Inventory())
+	if len(tools) == 0 {
 		return ""
 	}
-	return "可用工具 " + strconv.Itoa(avail) + " 个（都是本机 PATH 里可直接经 Bash 调用的命令）：\n" + b.String() +
-		"\n动手前先想一下这些工具能不能直接解决问题——别用 python3 从头造轮子，" +
+
+	head := "可用工具 " + strconv.Itoa(len(tools)) + " 个（都是本机 PATH 里可直接经 Bash 调用的命令）：\n"
+	tail := "\n动手前先想一下这些工具能不能直接解决问题——别用 python3 从头造轮子，" +
 		"也别因为不认得某个工具的名字就忽略它。确实需要本机没有的工具时，" +
 		"在意图/小结里写清楚要装什么，不要自行安装。"
+
+	// 截断提示随「未列出数量」拼，长度几乎不随数字位数变；按最坏情况（全部
+	// 未列出）把它的字节数计入 reserve，保证最终输出绝不超预算，不赌魔法数。
+	reserve := len(head) + len(tail) + len(truncNotice(len(tools)))
+
+	var b strings.Builder
+	truncated := 0
+	for _, t := range tools {
+		line := "✓ " + t.Bin
+		if t.Purpose != "" {
+			line += " —— " + t.Purpose
+		}
+		line += "\n"
+		if b.Len()+len(line)+reserve > SummaryTextBudget {
+			truncated++
+			continue
+		}
+		b.WriteString(line)
+	}
+
+	out := head + b.String()
+	if truncated > 0 {
+		out += truncNotice(truncated)
+	}
+	return out + tail
+}
+
+func truncNotice(n int) string {
+	return "（另有 " + strconv.Itoa(n) + " 个工具因清单长度限制未列出，需要时先 which 确认）\n"
 }
 
 // Arch 归一化为 Release 资产里用的架构名。

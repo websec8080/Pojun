@@ -20,13 +20,15 @@ func TestWorkerSystemIncludesHostTools(t *testing.T) {
 }
 
 // 清单不能把 prompt 撑爆——它每次 worker run 都在 system prompt 里。
+// 预算由 hosttools.SummaryTextBudget 定义，生产代码按它截断；这里只锁住
+// 生产代码确实遵守了这个预算（不再硬编码一个会随宿主工具数量漂移的数字）。
 func TestWorkerToolListStaysCompact(t *testing.T) {
 	txt := hosttools.SummaryText()
 	if txt == "" {
 		t.Skip("本机没有可用工具,跳过体积断言")
 	}
-	if len(txt) > 4000 {
-		t.Errorf("工具清单 %d 字节,太大（每轮都进 system prompt）", len(txt))
+	if len(txt) > hosttools.SummaryTextBudget {
+		t.Errorf("工具清单 %d 字节,超过预算 %d（每轮都进 system prompt）", len(txt), hosttools.SummaryTextBudget)
 	}
 	// 每行都要带用途
 	for _, line := range strings.Split(txt, "\n") {
