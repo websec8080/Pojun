@@ -3057,10 +3057,68 @@ func (t *ToolSet) steerWorkTool() actool.CoreTool {
 				return actool.Errorf("message 必填"), nil
 			}
 			if err := t.steerWork(id, a.Message); err != nil {
+				// steer 失败 = work 没在跑。若意图已进入终态，纠偏指令无处投递：
+				// 自动转成一条接续意图，把纠偏内容作为新方向的执行约束带下去，
+				// 避免 planner/mainagent 对已结束意图的纠偏落空（白写一条正确指令）。
+				if isTerminalIntentState(node.State) {
+					newID, convErr := t.steerFallbackToIntent(node, a.Message)
+					if convErr != nil {
+						return actool.Errorf(fmt.Sprintf("意图 %d 已结束（%s），且自动接续失败：%v", id, node.State, convErr)), nil
+					}
+					return actool.Text(fmt.Sprintf("意图 %d 已结束（state=%s），steer_work 无法注入；已自动改为新建接续意图 #%d 承接该纠偏指令。", id, node.State, newID)), nil
+				}
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text(fmt.Sprintf("已向意图 %d 的 work 注入纠偏指令（下一步生效）", id)), nil
 		})
+}
+
+// isTerminalIntentState 判断意图是否已进入终态（done/blocked/exhausted/stopped），
+// 与 db.SetIntentState 的终态口径一致。终态意图不会再被 worker 领取，steer_work
+// 对它们的纠偏必然落空。deleted 是明确丢弃，不在此列（对已删意图纠偏应得到显式
+// 错误，而不是自动接续复活）。
+func isTerminalIntentState(state string) bool {
+	switch state {
+	case "done", "blocked", "exhausted", "stopped":
+		return true
+	}
+	return false
+}
+
+// steerFallbackToIntent 把一条对已结束意图的纠偏指令转成接续意图：继承原意图的
+// 资产锚点与接续链，纠偏内容作为新方向的假设（H）带下去，worker 拿到后按新约束执行。
+func (t *ToolSet) steerFallbackToIntent(node *db.Node, msg string) (int64, error) {
+	base := nodeSummary(node)
+	if strings.TrimSpace(base) == "" {
+		base = "接续被收尾的方向"
+	}
+	it := intentItem{
+		Summary:    fmt.Sprintf("接续 #%d：%s", node.ID, base),
+		Hypothesis: msg,
+		AssetIDs:   int64sToRaw(intentAssetIDs(node)),
+		Continues:  []json.RawMessage{int64Raw(node.ID)},
+	}
+	return t.addOneIntent(it)
+}
+
+// int64Raw 把一个 id 编码成 json.RawMessage（与 add_intent 的 id 数组元素同构）。
+func int64Raw(id int64) json.RawMessage {
+	b, _ := json.Marshal(id)
+	return b
+}
+
+// int64sToRaw 把 asset id 切片转成 intentItem.AssetIDs 需要的 json.RawMessage 数组。
+func int64sToRaw(ids []int64) []json.RawMessage {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]json.RawMessage, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 {
+			out = append(out, int64Raw(id))
+		}
+	}
+	return out
 }
 
 // getWorkerOutput returns a work's final (or截至中止时的) conclusion text by intent id.
