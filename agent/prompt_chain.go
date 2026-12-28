@@ -144,7 +144,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 
 	switch agentKey {
 	case "planner":
-		return []PromptSegment{
+		return append([]PromptSegment{
 			code("artifact_spec", "中间产物输出规约", artifactSpec(workDir)),
 			code("coverage_matrix", "漏洞覆盖矩阵", coverageMatrixPlannerGuidance),
 			code("scope_verify", "授权边界与复核优先", scopeVerifyPlannerGuidance),
@@ -153,7 +153,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("impact_orchestration", "影响编排", impactOrchestrationGuidance),
 			code("blackboard", "规划黑板", blackboardPlannerGuidance),
 			code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
-		}
+		}, authoritySegment()...)
 
 	case "worker":
 		traffic := conditional("traffic_tools", "流量工具说明", "需开启流量捕获", "流量捕获未开启，运行时不会出现 traffic_* 工具")
@@ -187,6 +187,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
 			code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
 		}
+		out = append(out, authoritySegment()...)
 		out = append(out, hostToolsSegment(o))
 		return out
 
@@ -199,6 +200,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
 			code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
 		}
+		out = append(out, authoritySegment()...)
 		out = append(out, hostToolsSegment(o))
 		return out
 
@@ -239,6 +241,15 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 		}
 		return out
 	}
+}
+
+// authoritySegment returns the control-authority guidance segment (or none when
+// the control secret is unavailable, i.e. the feature is off).
+func authoritySegment() []PromptSegment {
+	if t := authorityGuidance(); t != "" {
+		return []PromptSegment{{Key: "authority_control", Title: "平台管控权威签名", Source: "code", Present: true, Available: true, Text: t}}
+	}
+	return nil
 }
 
 func hostToolsSegment(o TailOptions) PromptSegment {

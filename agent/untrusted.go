@@ -24,6 +24,7 @@ import (
 
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/chu0119/pojun/authority"
 )
 
 const (
@@ -122,7 +123,9 @@ func sanitizeUntrustedResult(toolName string, res actool.Result) actool.Result {
 			out.Content = append(out.Content, b) // 图片/附件块原样保留
 			continue
 		}
-		out.Content = append(out.Content, llm.TextBlock(prefix+escapeUntrustedDelimiters(b.Text)+"\n"+untrustedCloseTag))
+		// authority.Sanitize 先擦除 control secret（反射泄露）与任何伪造的 ⟪…⟫ 管控
+		// 标记（信封逃逸/假签名控制），再做边界标签转义，保证目标字节无法冒充平台权威。
+		out.Content = append(out.Content, llm.TextBlock(prefix+escapeUntrustedDelimiters(authority.Sanitize(b.Text))+"\n"+untrustedCloseTag))
 	}
 	return out
 }

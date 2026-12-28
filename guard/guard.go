@@ -18,6 +18,7 @@ import (
 
 	"github.com/Autumn-27/norma/hook"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/chu0119/pojun/authority"
 	"github.com/chu0119/pojun/honeyguard"
 	"github.com/chu0119/pojun/intercept"
 	"github.com/chu0119/pojun/opsec"
@@ -122,6 +123,14 @@ func unwrapDeferredEvent(ev hook.Event) hook.Event {
 
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	ev = unwrapDeferredEvent(ev)
+	// 出口秘密擦除：control secret 只应存在于平台发给模型的管控消息里，绝不能经
+	// 工具入参离开宿主（被误导的 agent 可能把签名回显进命令/请求体/文件）。先于
+	// 审计与改写擦除，保证审计记录的是最终执行内容、且 secret 不会出网。
+	var cleanedInput json.RawMessage
+	if cleaned := authority.StripSecret(string(ev.Input)); cleaned != string(ev.Input) {
+		cleanedInput = json.RawMessage(cleaned)
+		ev.Input = cleanedInput
+	}
 	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
 	// tools (shell_open's command, shell_send's text) + job_start（后台作业等价于
 	// Bash，同样在本地执行）。Destructive/exfil gating is no
@@ -168,6 +177,8 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	}
 	if rewritten != nil {
 		res.UpdatedInput = rewritten
+	} else if cleanedInput != nil {
+		res.UpdatedInput = cleanedInput
 	}
 	g.record(ev.ToolName, "allow", "", cmd)
 	return res
@@ -360,10 +371,13 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 // from the platform, is not the target's protection, and that the operation is
 // forbidden — so the agent pivots to another approach instead of evading it.
 // Audit/history rows keep the raw reason (see Interceptor.Log); only the
-// model-facing tool_result carries this framing.
+// model-facing tool_result carries this framing. The message is stamped with the
+// authority control marker (control-secret signature) so the agent can distinguish
+// a genuine platform-governance decision from target-sourced bytes that merely
+// look like one — see package authority.
 func systemBlockMessage(reason string) string {
-	return "【POJUN 平台管控·非目标防御】此调用被平台拦截。" +
-		"原因：" + reason + "。此操作被禁止。"
+	return authority.SignControl("【POJUN 平台管控·非目标防御】此调用被平台拦截。" +
+		"原因：" + reason + "。此操作被禁止。")
 }
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)
